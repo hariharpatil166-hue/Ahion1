@@ -1,0 +1,93 @@
+-- updatesView has no chapter number, and these page with an offset
+
+-- Use FROM chapter as the driving table so SQLite scans the date fetch index
+-- in date_fetch DESC order and can LIMIT-stop early.
+getRecentUpdates:
+SELECT
+    M.id AS mangaId,
+    M.remote_title AS mangaTitle,
+    C.id AS chapterId,
+    C.remote_name AS chapterName,
+    C.remote_chapter_number AS chapterNumber,
+    C.remote_scanlator AS scanlator,
+    C.remote_url AS chapterUrl,
+    C.user_read AS read,
+    C.user_bookmark AS bookmark,
+    C.user_last_page_read AS lastPageRead,
+    M.source_id AS sourceId,
+    M.user_favorite_at IS NOT NULL AS favorite,
+    M.remote_cover AS thumbnailUrl,
+    M.state_cover_last_modified AS coverLastModified,
+    C.remote_date_upload AS dateUpload,
+    C.state_date_fetch AS dateFetch,
+    ES.scanlator AS excludedScanlator
+FROM chapter C
+INNER JOIN manga M ON M.id = C.manga_id
+LEFT JOIN excluded_scanlator ES ON C.manga_id = ES.manga_id AND C.remote_scanlator = ES.scanlator
+WHERE M.user_favorite_at IS NOT NULL
+AND C.state_date_fetch > M.user_favorite_at
+AND C.remote_date_upload > :after
+AND (:filterUnread IS NULL OR C.user_read != :filterUnread)
+AND (:filterStarted IS NULL OR (CASE WHEN :filterStarted THEN C.user_last_page_read > 0 ELSE C.user_last_page_read = 0 END))
+AND (:filterBookmarked IS NULL OR C.user_bookmark = :filterBookmarked)
+AND (:hideExcludedScanlators = 0 OR ES.scanlator IS NULL)
+AND (
+    -- includedEmpty being true expresses "don't care" state and bypasses the membership filter
+    :includedEmpty
+    OR EXISTS (
+        SELECT 1 FROM manga_category
+        WHERE manga_category.manga_id = M.id
+        AND manga_category.category_id IN :includedCategories
+    )
+    OR (0 IN :includedCategories AND NOT EXISTS (
+        SELECT 1 FROM manga_category mc WHERE mc.manga_id = M.id)
+    )
+)
+AND (
+    -- excludedEmpty being true expresses "don't care" state and bypasses the membership filter
+    :excludedEmpty
+    OR (
+        NOT EXISTS (
+            SELECT 1 FROM manga_category
+            WHERE manga_category.manga_id = M.id
+            AND manga_category.category_id IN :excludedCategories
+        )
+        AND (
+            0 NOT IN :excludedCategories
+            OR EXISTS (SELECT 1 FROM manga_category WHERE manga_category.manga_id = M.id)
+        )
+    )
+)
+ORDER BY C.state_date_fetch DESC
+LIMIT :limit
+OFFSET :offset;
+
+getUpdatesByReadStatus:
+SELECT
+    M.id AS mangaId,
+    M.remote_title AS mangaTitle,
+    C.id AS chapterId,
+    C.remote_name AS chapterName,
+    C.remote_chapter_number AS chapterNumber,
+    C.remote_scanlator AS scanlator,
+    C.remote_url AS chapterUrl,
+    C.user_read AS read,
+    C.user_bookmark AS bookmark,
+    C.user_last_page_read AS lastPageRead,
+    M.source_id AS sourceId,
+    M.user_favorite_at IS NOT NULL AS favorite,
+    M.remote_cover AS thumbnailUrl,
+    M.state_cover_last_modified AS coverLastModified,
+    C.remote_date_upload AS dateUpload,
+    C.state_date_fetch AS dateFetch,
+    ES.scanlator AS excludedScanlator
+FROM chapter C
+INNER JOIN manga M ON M.id = C.manga_id
+LEFT JOIN excluded_scanlator ES ON C.manga_id = ES.manga_id AND C.remote_scanlator = ES.scanlator
+WHERE C.user_read = :read
+AND C.remote_date_upload > :after
+AND M.user_favorite_at IS NOT NULL
+AND C.state_date_fetch > M.user_favorite_at
+ORDER BY C.state_date_fetch DESC
+LIMIT :limit
+OFFSET :offset;

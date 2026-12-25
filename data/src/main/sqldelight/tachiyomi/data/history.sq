@@ -1,0 +1,147 @@
+import kotlin.time.Instant;
+
+CREATE TABLE history(
+    id INTEGER NOT NULL PRIMARY KEY,
+    manga_id INTEGER NOT NULL,
+    chapter_id INTEGER NOT NULL UNIQUE,
+    read_at INTEGER AS Instant,
+    read_duration INTEGER NOT NULL,
+    FOREIGN KEY(manga_id) REFERENCES manga (id)
+    ON DELETE CASCADE,
+    FOREIGN KEY(chapter_id) REFERENCES chapter (id)
+    ON DELETE CASCADE
+);
+
+CREATE INDEX history_manga_id_index ON history(manga_id);
+CREATE INDEX history_read_at_index ON history(read_at);
+
+getHistoryWithRelations:
+SELECT
+    history.id AS id,
+    manga.id AS mangaId,
+    chapter.id AS chapterId,
+    manga.remote_title AS title,
+    manga.remote_cover AS thumbnailUrl,
+    manga.source_id AS sourceId,
+    manga.user_favorite_at IS NOT NULL AS favorite,
+    manga.state_cover_last_modified AS coverLastModified,
+    chapter.remote_chapter_number AS chapterNumber,
+    ifnull(CAST(history.read_at AS INTEGER), 0) AS readAt,
+    history.read_duration AS readDuration,
+    chapter.user_read AS chapterRead,
+    chapter.user_last_page_read AS lastPageRead,
+    manga.state_is_novel AS isNovel
+FROM history
+JOIN chapter
+ON chapter.id = history.chapter_id
+JOIN manga
+ON manga.id = history.manga_id
+WHERE history.read_at IS NOT NULL
+AND lower(manga.remote_title) LIKE ('%' || :query || '%')
+ORDER BY history.read_at DESC
+LIMIT :limit;
+
+-- One row per manga, keeping the most recently read chapter
+getHistoryWithRelationsGrouped:
+SELECT
+    history.id AS id,
+    manga.id AS mangaId,
+    chapter.id AS chapterId,
+    manga.remote_title AS title,
+    manga.remote_cover AS thumbnailUrl,
+    manga.source_id AS sourceId,
+    manga.user_favorite_at IS NOT NULL AS favorite,
+    manga.state_cover_last_modified AS coverLastModified,
+    chapter.remote_chapter_number AS chapterNumber,
+    ifnull(MAX(ifnull(CAST(history.read_at AS INTEGER), 0)), 0) AS readAt,
+    history.read_duration AS readDuration,
+    chapter.user_read AS chapterRead,
+    chapter.user_last_page_read AS lastPageRead,
+    manga.state_is_novel AS isNovel
+FROM history
+JOIN chapter
+ON chapter.id = history.chapter_id
+JOIN manga
+ON manga.id = history.manga_id
+WHERE history.read_at IS NOT NULL
+AND lower(manga.remote_title) LIKE ('%' || :query || '%')
+GROUP BY manga.id
+ORDER BY readAt DESC
+LIMIT :limit;
+
+getLatestHistory:
+SELECT
+    history.id AS id,
+    manga.id AS mangaId,
+    chapter.id AS chapterId,
+    manga.remote_title AS title,
+    manga.remote_cover AS thumbnailUrl,
+    manga.source_id AS sourceId,
+    manga.user_favorite_at IS NOT NULL AS favorite,
+    manga.state_cover_last_modified AS coverLastModified,
+    chapter.remote_chapter_number AS chapterNumber,
+    ifnull(CAST(history.read_at AS INTEGER), 0) AS readAt,
+    history.read_duration AS readDuration,
+    chapter.user_read AS chapterRead,
+    chapter.user_last_page_read AS lastPageRead,
+    manga.state_is_novel AS isNovel
+FROM history
+JOIN chapter
+ON chapter.id = history.chapter_id
+JOIN manga
+ON manga.id = history.manga_id
+WHERE history.read_at IS NOT NULL
+ORDER BY history.read_at DESC
+LIMIT 1;
+
+getHistoryByMangaId:
+SELECT id, chapter_id, read_at, read_duration
+FROM history
+WHERE manga_id = :mangaId;
+
+getHistoryByMangaIds:
+SELECT manga_id, id, chapter_id, read_at, read_duration
+FROM history
+WHERE manga_id IN :mangaIds
+ORDER BY manga_id, id;
+
+resetHistoryById:
+UPDATE history
+SET read_at = NULL
+WHERE id = :id;
+
+resetHistoryByMangaId:
+UPDATE history
+SET read_at = NULL
+WHERE manga_id = :mangaId;
+
+removeAllHistory:
+DELETE FROM history;
+
+removeResettedHistory:
+DELETE FROM history
+WHERE read_at IS NULL;
+
+upsert:
+INSERT INTO history(manga_id, chapter_id, read_at, read_duration)
+SELECT manga_id, id, :readAt, :readDuration
+FROM chapter
+WHERE id = :chapterId
+ON CONFLICT(chapter_id) DO UPDATE SET
+    read_at = excluded.read_at,
+    read_duration = read_duration + excluded.read_duration;
+
+-- Accumulate read duration without moving read_at on an existing row. Used by novel readers,
+-- where the visible-chapter entry stamp owns recency; a leaving/pause flush that re-stamped
+-- read_at=now could outrank the chapter actually being read (e.g. after a hard kill).
+upsertTimeRead:
+INSERT INTO history(manga_id, chapter_id, read_at, read_duration)
+SELECT manga_id, id, :readAt, :readDuration
+FROM chapter
+WHERE id = :chapterId
+ON CONFLICT(chapter_id) DO UPDATE SET
+    read_duration = read_duration + excluded.read_duration;
+
+getReadDuration:
+SELECT coalesce(sum(read_duration), 0)
+FROM history;

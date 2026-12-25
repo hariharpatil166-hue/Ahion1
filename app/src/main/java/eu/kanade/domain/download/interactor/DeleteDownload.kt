@@ -1,0 +1,29 @@
+package eu.kanade.domain.download.interactor
+
+import dev.zacsweers.metro.Inject
+import eu.kanade.tachiyomi.data.download.DownloadManager
+import tachiyomi.domain.chapter.model.Chapter
+import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.source.service.SourceManager
+import tachiyomi.domain.translation.model.TranslationLocator
+import tachiyomi.domain.translation.repository.TranslatedChapterRepository
+
+@Inject
+class DeleteDownload(
+    private val sourceManager: SourceManager,
+    private val downloadManager: DownloadManager,
+    private val translatedChapterRepository: TranslatedChapterRepository,
+) {
+
+    suspend fun awaitAll(manga: Manga, vararg chapters: Chapter) {
+        sourceManager.get(manga.source)?.let { source ->
+            downloadManager.deleteChapters(chapters.toList(), manga, source)
+        }
+        val sourceName = sourceManager.getOrStub(manga.source).toString()
+        chapters.forEach { chapter ->
+            translatedChapterRepository.deleteAllForChapter(
+                TranslationLocator(sourceName, manga.title, chapter.name, chapter.url),
+            )
+        }
+    }
+}
