@@ -1212,8 +1212,8 @@ class BrowseSourceViewModel(
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (e: Exception) {
-                                    logcat(LogPriority.WARN, e) {
-                                        "Chapter count scan failed for ${manga.title}"
+                                    logcat(LogPriority.WARN) {
+                                        "Chapter count scan failed for ${manga.title}: ${e.message}"
                                     }
                                     state.update { current ->
                                         current.copy(
