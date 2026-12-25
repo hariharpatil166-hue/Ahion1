@@ -1,4 +1,4 @@
-package eu.kanade.tachiyomi.ui.browse.source.browse
+ package eu.kanade.tachiyomi.ui.browse.source.browse
 
 import android.content.Intent
 import androidx.activity.compose.BackHandler
