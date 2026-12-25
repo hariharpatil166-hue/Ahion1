@@ -53,6 +53,7 @@
 
 ## Disclaimer & Credits
 
-Scorpion is a custom fork built on top of **Tsundoku** and **Mihon**. This app does not host or provide any content itself; all sources are provided through user-installed extensions or local files.
+Scorpion is a custom "APPLICATION" BUILD FOR REDING MANGA FROM YOUR DOWNLOADED EXTENSION. This app does not host or provide any content itself; all sources are provided through user-installed extensions or local files.
 
 Licensed under the [Apache License 2.0](LICENSE).
+NLOAD
