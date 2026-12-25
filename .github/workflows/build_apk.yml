@@ -1,4 +1,4 @@
-name: Build Tsundoku APK
+name: Build Scorpion APK
 
 on:
   workflow_dispatch:
