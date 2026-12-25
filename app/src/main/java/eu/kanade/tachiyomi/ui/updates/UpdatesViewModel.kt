@@ -155,6 +155,7 @@ class UpdatesViewModel(
     private val currentLimit = MutableStateFlow(GetUpdates.PAGE_SIZE)
 
     init {
+        DeletedUpdateLogsStore.ensureLoaded(context)
         viewModelScope.launch(Dispatchers.IO) {
             // Set date limit for recent chapters
             val dateThreshold = Clock.System.now().minus(3, DateTimeUnit.MONTH, TimeZone.currentSystemDefault())
@@ -179,24 +180,30 @@ class UpdatesViewModel(
                     },
                 downloadCache.changes,
                 downloadManager.queueState,
-                libraryPreferences.lastUpdatesClearedTimestamp.changes(),
+                combine(
+                    libraryPreferences.lastUpdatesClearedTimestamp.changes(),
+                    DeletedUpdateLogsStore.state,
+                    ::Pair,
+                ),
                 // needed for Kotlin filters (downloaded)
                 getUpdatesItemPreferenceFlow().distinctUntilChanged { old, new ->
                     old.filterDownloaded == new.filterDownloaded
                 },
-            ) { updates, _, _, clearedAt, itemPreferences ->
-                val filteredUpdates = if (clearedAt > 0L) {
-                    updates.filter { it.dateFetch.toEpochMilliseconds() > clearedAt }
-                } else {
-                    updates
+            ) { updates, _, _, clearState, itemPreferences ->
+                val (clearedAt, deletedLogs) = clearState
+                val filteredUpdates = updates.filter { update ->
+                    (clearedAt <= 0L || update.dateFetch.toEpochMilliseconds() > clearedAt) &&
+                        !deletedLogs.isHidden(update)
                 }
                 latestUpdates = filteredUpdates
                 val items = filteredUpdates
                     .toUpdateItems()
                     .applyFilters(itemPreferences)
                     .toList()
-                // If returned items fill the limit, there may be more
-                val hasMore = updates.size.toLong() >= currentLimit.value
+                // If returned items fill the limit and older entries can still pass clearedAt, there may be more
+                val oldestFetch = updates.lastOrNull()?.dateFetch?.toEpochMilliseconds() ?: 0L
+                val hasMore = updates.size.toLong() >= currentLimit.value &&
+                    (clearedAt <= 0L || oldestFetch > clearedAt)
                 items to hasMore
             }
                 .catch {
@@ -463,6 +470,76 @@ class UpdatesViewModel(
         setDialog(Dialog.DeleteConfirmation(updatesItem))
     }
 
+    fun showConfirmDeleteLog(item: UpdatesItem) {
+        setDialog(Dialog.DeleteLogConfirmation(item))
+    }
+
+    fun showConfirmDeleteGroupLog(group: UpdatesNovelGroup) {
+        setDialog(Dialog.DeleteGroupLogConfirmation(group))
+    }
+
+    fun showConfirmDeleteSelectedLogs(updatesItem: List<UpdatesItem>) {
+        if (updatesItem.isEmpty()) return
+        setDialog(Dialog.DeleteSelectedLogsConfirmation(updatesItem))
+    }
+
+    fun showConfirmClearAllLogs() {
+        setDialog(Dialog.ClearAllLogsConfirmation)
+    }
+
+    fun removeUpdateLog(item: UpdatesItem, deleteAllForManga: Boolean) {
+        if (deleteAllForManga) {
+            val latestFetchForManga = latestUpdates
+                .filter { it.mangaId == item.update.mangaId }
+                .maxOfOrNull { it.dateFetch.toEpochMilliseconds() }
+                ?: 0L
+            val upToMillis = maxOf(
+                Clock.System.now().toEpochMilliseconds(),
+                item.update.dateFetch.toEpochMilliseconds(),
+                latestFetchForManga,
+            )
+            DeletedUpdateLogsStore.hideMangaUpTo(context, item.update.mangaId, upToMillis)
+            val mangaChapterIds = state.value.items
+                .filter { it.update.mangaId == item.update.mangaId }
+                .mapTo(HashSet()) { it.update.chapterId }
+            selectedChapterIds.removeAll(mangaChapterIds)
+        } else {
+            DeletedUpdateLogsStore.hideChapters(context, listOf(item.update.chapterId))
+            selectedChapterIds.remove(item.update.chapterId)
+        }
+    }
+
+    fun removeUpdateLogsForGroup(group: UpdatesNovelGroup) {
+        val latestFetchForManga = latestUpdates
+            .filter { it.mangaId == group.mangaId }
+            .maxOfOrNull { it.dateFetch.toEpochMilliseconds() }
+            ?: 0L
+        val upToMillis = maxOf(
+            Clock.System.now().toEpochMilliseconds(),
+            group.latestChapterDate.toEpochMilliseconds(),
+            latestFetchForManga,
+        )
+        DeletedUpdateLogsStore.hideMangaUpTo(context, group.mangaId, upToMillis)
+    }
+
+    fun removeSelectedUpdateLogs(updatesItem: List<UpdatesItem>) {
+        if (updatesItem.isEmpty()) return
+        DeletedUpdateLogsStore.hideChapters(context, updatesItem.map { it.update.chapterId })
+        toggleAllSelection(false)
+    }
+
+    fun clearAllUpdateLogs() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val newestFetch = latestUpdates.maxOfOrNull { it.dateFetch.toEpochMilliseconds() } ?: 0L
+            val clearTimestamp = maxOf(Clock.System.now().toEpochMilliseconds(), newestFetch)
+            clearUpdatesCache.clearAll()
+            libraryPreferences.lastUpdatesClearedTimestamp.set(clearTimestamp)
+            DeletedUpdateLogsStore.clearAll(context)
+            toggleAllSelection(false)
+            snackbarHostState.showSnackbar("Update logs cleared")
+        }
+    }
+
     fun toggleSelection(
         item: UpdatesItem,
         selected: Boolean,
@@ -695,6 +772,10 @@ class UpdatesViewModel(
 
     sealed interface Dialog {
         data class DeleteConfirmation(val toDelete: List<UpdatesItem>) : Dialog
+        data class DeleteLogConfirmation(val item: UpdatesItem) : Dialog
+        data class DeleteGroupLogConfirmation(val group: UpdatesNovelGroup) : Dialog
+        data class DeleteSelectedLogsConfirmation(val toDelete: List<UpdatesItem>) : Dialog
+        data object ClearAllLogsConfirmation : Dialog
         data object FilterSheet : Dialog
     }
 
@@ -720,3 +801,95 @@ data class UpdatesItem(
     val selected: Boolean = false,
     val isNovel: Boolean = false,
 )
+
+private data class DeletedUpdateLogsState(
+    val hiddenChapterIds: Set<Long> = emptySet(),
+    val mangaClearedAt: Map<Long, Long> = emptyMap(),
+) {
+    fun isHidden(update: UpdatesWithRelations): Boolean {
+        if (update.chapterId in hiddenChapterIds) return true
+        val clearedAt = mangaClearedAt[update.mangaId] ?: return false
+        return update.dateFetch.toEpochMilliseconds() <= clearedAt
+    }
+}
+
+private object DeletedUpdateLogsStore {
+    private const val PREFS_NAME = "tsundoku_deleted_update_logs"
+    private const val KEY_HIDDEN_CHAPTER_IDS = "hidden_chapter_ids"
+    private const val KEY_MANGA_CLEARED_AT = "manga_cleared_at"
+
+    @Volatile
+    private var initialized = false
+
+    val state = MutableStateFlow(DeletedUpdateLogsState())
+
+    fun ensureLoaded(context: Context) {
+        if (initialized) return
+        synchronized(this) {
+            if (initialized) return
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val hiddenChapters = prefs.getStringSet(KEY_HIDDEN_CHAPTER_IDS, emptySet())
+                .orEmpty()
+                .mapNotNullTo(HashSet()) { it.toLongOrNull() }
+            val mangaCleared = prefs.getStringSet(KEY_MANGA_CLEARED_AT, emptySet())
+                .orEmpty()
+                .mapNotNull { entry ->
+                    val parts = entry.split(':')
+                    if (parts.size != 2) return@mapNotNull null
+                    val mangaId = parts[0].toLongOrNull() ?: return@mapNotNull null
+                    val timestamp = parts[1].toLongOrNull() ?: return@mapNotNull null
+                    mangaId to timestamp
+                }
+                .toMap()
+            state.value = DeletedUpdateLogsState(
+                hiddenChapterIds = hiddenChapters,
+                mangaClearedAt = mangaCleared,
+            )
+            initialized = true
+        }
+    }
+
+    fun hideChapters(context: Context, chapterIds: Collection<Long>) {
+        if (chapterIds.isEmpty()) return
+        synchronized(this) {
+            ensureLoaded(context)
+            val current = state.value
+            val updatedIds = current.hiddenChapterIds + chapterIds
+            state.value = current.copy(hiddenChapterIds = updatedIds)
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putStringSet(KEY_HIDDEN_CHAPTER_IDS, updatedIds.mapTo(HashSet()) { it.toString() })
+                .apply()
+        }
+    }
+
+    fun hideMangaUpTo(context: Context, mangaId: Long, upToMillis: Long) {
+        synchronized(this) {
+            ensureLoaded(context)
+            val current = state.value
+            val updatedMap = current.mangaClearedAt.toMutableMap()
+            updatedMap[mangaId] = maxOf(updatedMap[mangaId] ?: 0L, upToMillis)
+            state.value = current.copy(mangaClearedAt = updatedMap)
+            val serialized = updatedMap.entries.mapTo(HashSet()) { "${it.key}:${it.value}" }
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putStringSet(KEY_MANGA_CLEARED_AT, serialized)
+                .apply()
+        }
+    }
+
+    fun clearAll(context: Context) {
+        synchronized(this) {
+            initialized = true
+            state.value = DeletedUpdateLogsState()
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .remove(KEY_HIDDEN_CHAPTER_IDS)
+                .remove(KEY_MANGA_CLEARED_AT)
+                .apply()
+        }
+    }
+}
