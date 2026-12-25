@@ -1,0 +1,90 @@
+name: Build Tsundoku APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: 'Build variant'
+        required: true
+        default: 'nightly'
+        type: choice
+        options:
+          - nightly
+          - debug
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x ./gradlew
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Build APK
+        run: |
+          if [ "${{ inputs.build_type }}" = "debug" ]; then
+            ./gradlew assembleDebug --stacktrace
+          else
+            ./gradlew assembleNightly -Penable-updater --stacktrace
+          fi
+
+      - name: Prepare and sign APK(s)
+        run: |
+          mkdir -p out-apks
+          APKSIGNER=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)
+          KEYSTORE="$RUNNER_TEMP/tsundoku-selfsigned.keystore"
+
+          while IFS= read -r apk; do
+            base=$(basename "$apk")
+            if [ -n "$APKSIGNER" ] && ! "$APKSIGNER" verify "$apk" >/dev/null 2>&1; then
+              if [ ! -f "$KEYSTORE" ]; then
+                keytool -genkeypair -v \
+                  -keystore "$KEYSTORE" \
+                  -storepass android \
+                  -keypass android \
+                  -alias tsundoku \
+                  -keyalg RSA \
+                  -keysize 2048 \
+                  -validity 10000 \
+                  -dname "CN=Tsundoku, OU=Custom, O=Tsundoku, L=Unknown, S=Unknown, C=US"
+              fi
+              signed_name="${base/-unsigned/}"
+              signed_name="${signed_name%.apk}-signed.apk"
+              "$APKSIGNER" sign \
+                --ks "$KEYSTORE" \
+                --ks-pass pass:android \
+                --key-pass pass:android \
+                --ks-key-alias tsundoku \
+                --out "out-apks/$signed_name" \
+                "$apk"
+            else
+              cp "$apk" "out-apks/$base"
+            fi
+          done < <(find app/build/outputs/apk -name "*.apk" -type f)
+
+          ls -lh out-apks
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: tsundoku-${{ inputs.build_type }}-apk
+          path: out-apks/*.apk
+          if-no-files-found: error
