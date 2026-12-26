@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import androidx.core.content.pm.PackageInfoCompat
 import eu.kanade.domain.extension.interactor.TrustExtension
@@ -62,11 +63,16 @@ internal object ExtensionLoader {
 
     private fun getPrivateExtensionDir(context: Context) = File(context.filesDir, "exts")
 
-    fun installPrivateExtensionFile(context: Context, file: File, extension: PackageInfo) {
+    fun installPrivateExtensionFile(
+        context: Context,
+        file: File,
+        extension: PackageInfo,
+        allowReplace: Boolean = false,
+    ) {
         check(isPackageAnExtension(extension)) { "${extension.packageName} isn't an extension" }
         val currentExtension = getExtensionPackageInfoFromPkgName(context, extension.packageName)
 
-        if (currentExtension != null) {
+        if (currentExtension != null && !allowReplace) {
             check(
                 PackageInfoCompat.getLongVersionCode(extension) >=
                     PackageInfoCompat.getLongVersionCode(currentExtension),
@@ -91,6 +97,54 @@ internal object ExtensionLoader {
             ExtensionInstallReceiver.notifyReplaced(context, extension.packageName)
         } else {
             ExtensionInstallReceiver.notifyAdded(context, extension.packageName)
+        }
+    }
+
+    /**
+     * Imports a local single-APK extension bundle directly into private storage,
+     * auto-trusts its signature, and triggers an immediate hot-reload.
+     */
+    suspend fun importLocalExtension(context: Context, uri: Uri): Result<String> = withContext(Dispatchers.IO) {
+        val tempFile = File(context.cacheDir, "import_ext_${System.currentTimeMillis()}.apk")
+        try {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                tempFile.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+            } ?: return@withContext Result.failure(IOException("Unable to read selected APK"))
+
+            val pkgInfo = getArchivePackageInfo(context, tempFile)
+                ?: return@withContext Result.failure(IllegalArgumentException("Invalid APK file"))
+
+            if (!isPackageAnExtension(pkgInfo)) {
+                return@withContext Result.failure(
+                    IllegalArgumentException("APK is not a valid manga or novel extension"),
+                )
+            }
+
+            // Auto-trust manually imported APK so it loads immediately
+            val signatures = getSignatures(pkgInfo).orEmpty()
+            if (signatures.isNotEmpty()) {
+                context.appGraph.trustExtension.trust(
+                    pkgInfo.packageName,
+                    PackageInfoCompat.getLongVersionCode(pkgInfo),
+                    signatures.last(),
+                )
+            }
+
+            installPrivateExtensionFile(
+                context = context,
+                file = tempFile,
+                extension = pkgInfo,
+                allowReplace = true,
+            )
+
+            Result.success(pkgInfo.packageName)
+        } catch (e: Throwable) {
+            logcat(LogPriority.ERROR, e) { "Failed to import local extension APK" }
+            Result.failure(e)
+        } finally {
+            tempFile.delete()
         }
     }
 
