@@ -36,7 +36,7 @@ android {
     namespace = "eu.kanade.tachiyomi"
 
     defaultConfig {
-        applicationId = "app.Scorpion"
+        applicationId = "app.scorpion"
 
         versionCode = 2
         versionName = "1.1.0"
@@ -392,7 +392,7 @@ apollo {
             // Kitsu doesn't like requests without a UA
             headers.put(
                 "User-Agent",
-                "Tsundoku v${android.defaultConfig.versionName} (${android.defaultConfig.applicationId})",
+                "Scorpion v${android.defaultConfig.versionName} (${android.defaultConfig.applicationId})",
             )
             endpointUrl.set("https://kitsu.app/api/graphql")
             schemaFile.set(file("$srcDir/kitsu.graphqls"))

@@ -9,7 +9,7 @@
       "client_info": {
         "mobilesdk_app_id": "1:258226299730:android:c81918ca6fd2feebcb108b",
         "android_client_info": {
-          "package_name": "app.tsundoku"
+          "package_name": "app.scorpion"
         }
       },
       "oauth_client": [],
@@ -28,7 +28,64 @@
       "client_info": {
         "mobilesdk_app_id": "1:258226299730:android:edec154f3390e1fccb108b",
         "android_client_info": {
-          "package_name": "app.tsundoku.debug"
+          "package_name": "app.scorpion.nightly"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD3vZSJPW1SBK3gf13OcNoLDbJZAO2n16Q"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:258226299730:android:edec154f3390e1fccb108b",
+        "android_client_info": {
+          "package_name": "app.scorpion.dev"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD3vZSJPW1SBK3gf13OcNoLDbJZAO2n16Q"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:258226299730:android:edec154f3390e1fccb108b",
+        "android_client_info": {
+          "package_name": "app.scorpion.debug"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD3vZSJPW1SBK3gf13OcNoLDbJZAO2n16Q"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:258226299730:android:c81918ca6fd2feebcb108b",
+        "android_client_info": {
+          "package_name": "app.scorpion.foss"
         }
       },
       "oauth_client": [],

@@ -50,7 +50,7 @@ jobs:
         run: |
           mkdir -p out-apks
           APKSIGNER=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)
-          KEYSTORE="$RUNNER_TEMP/tsundoku-selfsigned.keystore"
+          KEYSTORE="$RUNNER_TEMP/scorpion-selfsigned.keystore"
 
           while IFS= read -r apk; do
             base=$(basename "$apk")
@@ -85,6 +85,6 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v7
         with:
-          name: tsundoku-${{ inputs.build_type }}-apk
+          name: scorpion-${{ inputs.build_type }}-apk
           path: out-apks/*.apk
           if-no-files-found: error
