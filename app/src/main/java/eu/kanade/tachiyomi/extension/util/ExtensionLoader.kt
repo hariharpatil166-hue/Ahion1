@@ -9,6 +9,7 @@ import android.os.Build
 import androidx.core.content.pm.PackageInfoCompat
 import eu.kanade.domain.extension.interactor.TrustExtension
 import eu.kanade.tachiyomi.extension.model.Extension
+import eu.kanade.tachiyomi.extension.neoqn.NeoQnExtensionLoader
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.SourceFactory
 import eu.kanade.tachiyomi.util.lang.Hash
@@ -69,7 +70,9 @@ internal object ExtensionLoader {
         extension: PackageInfo,
         allowReplace: Boolean = false,
     ) {
-        check(isPackageAnExtension(extension)) { "${extension.packageName} isn't an extension" }
+        check(isPackageAnExtension(extension) || NeoQnExtensionLoader.isNeoQnApk(file)) {
+            "${extension.packageName} isn't an extension"
+        }
         val currentExtension = getExtensionPackageInfoFromPkgName(context, extension.packageName)
 
         if (currentExtension != null && !allowReplace) {
@@ -116,7 +119,8 @@ internal object ExtensionLoader {
             val pkgInfo = getArchivePackageInfo(context, tempFile)
                 ?: return@withContext Result.failure(IllegalArgumentException("Invalid APK file"))
 
-            if (!isPackageAnExtension(pkgInfo)) {
+            val isNeoQn = NeoQnExtensionLoader.isNeoQnApk(tempFile)
+            if (!isPackageAnExtension(pkgInfo) && !isNeoQn) {
                 return@withContext Result.failure(
                     IllegalArgumentException("APK is not a valid manga or novel extension"),
                 )
@@ -203,7 +207,10 @@ internal object ExtensionLoader {
                 pkgManager.getPackageArchiveInfo(path, PACKAGE_FLAGS)
                     ?.also { pkg -> pkg.applicationInfo?.fixBasePaths(path) }
             }
-            ?.filter { isPackageAnExtension(it) }
+            ?.filter {
+                isPackageAnExtension(it) ||
+                    it.applicationInfo?.sourceDir?.let { p -> NeoQnExtensionLoader.isNeoQnApk(File(p)) } == true
+            }
             ?.map { ExtensionInfo(packageInfo = it, isShared = false) }
             ?.toList()
             .orEmpty()
@@ -273,7 +280,7 @@ internal object ExtensionLoader {
         val privateExtensionFile = File(getPrivateExtensionDir(context), "$pkgName.$PRIVATE_EXTENSION_EXTENSION")
         val privatePkg = if (privateExtensionFile.isFile) {
             context.packageManager.getPackageArchiveInfo(privateExtensionFile.absolutePath, PACKAGE_FLAGS)
-                ?.takeIf { isPackageAnExtension(it) }
+                ?.takeIf { isPackageAnExtension(it) || NeoQnExtensionLoader.isNeoQnApk(privateExtensionFile) }
                 ?.let {
                     it.applicationInfo?.fixBasePaths(privateExtensionFile.absolutePath)
                     ExtensionInfo(
@@ -364,6 +371,49 @@ internal object ExtensionLoader {
         val appInfo = pkgInfo.applicationInfo
         val metaData = appInfo?.metaData
         val pkgName = pkgInfo.packageName
+        val apkFile = appInfo?.sourceDir?.let(::File)
+        val isNeoQn = apkFile != null && NeoQnExtensionLoader.isNeoQnApk(apkFile)
+
+        if (isNeoQn && apkFile != null) {
+            val neoMeta = NeoQnExtensionLoader.readMetadata(apkFile)
+            val extName = neoMeta?.name ?: pkgName
+            val versionName = pkgInfo.versionName?.takeIf { it.isNotBlank() } ?: "${neoMeta?.version ?: 1}.0"
+            val versionCode = PackageInfoCompat.getLongVersionCode(pkgInfo)
+            val signatures = getSignatures(pkgInfo).orEmpty()
+            val store = stores.firstOrNull { it.signingKey in signatures }
+            val libVersion = SUPPORTED_LIB_VERSIONS.first()
+
+            if (alreadyLoaded != null &&
+                alreadyLoaded.versionCode == versionCode &&
+                alreadyLoaded.isShared == extensionInfo.isShared
+            ) {
+                return alreadyLoaded.copy(store = store)
+            }
+
+            val sources = NeoQnExtensionLoader.loadSources(context, apkFile)
+            val langs = sources.map { it.lang }.toSet()
+            val lang = when (langs.size) {
+                0 -> "en"
+                1 -> langs.first()
+                else -> "all"
+            }
+
+            return Extension.Loaded(
+                name = extName,
+                pkgName = pkgName,
+                versionName = versionName,
+                versionCode = versionCode,
+                libVersion = libVersion,
+                lang = lang,
+                contentWarning = ContentWarning.SAFE,
+                isNovel = true,
+                sources = sources,
+                pkgFactory = null,
+                isShared = extensionInfo.isShared,
+                signatures = signatures,
+                store = store,
+            )
+        }
 
         // Novel extensions put their keys under their own namespace.
         val isNovelExtension = pkgInfo.reqFeatures.orEmpty().any { it.name == EXTENSION_FEATURE_NOVEL }

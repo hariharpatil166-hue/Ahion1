@@ -243,10 +243,10 @@ class LibraryViewModel(
         combine(
             combine(
                 FilteredLibraryStore.activeLibrary,
-                FilteredLibraryStore.library1Name,
-                FilteredLibraryStore.library2Name,
-                ::Triple,
-            ),
+                FilteredLibraryStore.libraries,
+                FilteredLibraryStore.libraryCategoryIds,
+                FilteredLibraryStore.crossLibraryCategoryId,
+            ) { active, libs, libCats, crossCat -> arrayOf(active, libs, libCats, crossCat) },
             combine(
                 FilteredLibraryStore.sortByRank,
                 FilteredLibraryStore.rankedOnly,
@@ -255,19 +255,33 @@ class LibraryViewModel(
             ),
             ::Pair,
         )
-            .onEach { (libInfo, rankInfo) ->
-                val (active, name1, name2) = libInfo
+            .onEach { (libArr, rankInfo) ->
+                val active = libArr[0] as Int
+                @Suppress("UNCHECKED_CAST")
+                val libs = libArr[1] as List<CustomLibrary>
+                @Suppress("UNCHECKED_CAST")
+                val libCats = libArr[2] as Map<Int, Set<Long>>
+                val crossCat = libArr[3] as Long?
                 val (sortByRank, rankedOnly, entryRanks) = rankInfo
                 state.update {
                     it.copy(
                         activeLibrary = active,
-                        library1Name = name1,
-                        library2Name = name2,
+                        libraries = libs,
+                        library1Name = libs.firstOrNull { l -> l.id == 1 }?.name ?: "Library 1",
+                        library2Name = libs.firstOrNull { l -> l.id == 2 }?.name ?: "Library 2",
+                        libraryCategoryIds = libCats,
+                        crossLibraryCategoryId = crossCat,
                         sortByRank = sortByRank,
                         rankedOnly = rankedOnly,
                         entryRanks = entryRanks,
                     )
                 }
+            }
+            .launchIn(viewModelScope)
+
+        categoriesForTypeBase()
+            .onEach { allCats ->
+                state.update { it.copy(allTypeCategories = allCats) }
             }
             .launchIn(viewModelScope)
 
@@ -316,7 +330,8 @@ class LibraryViewModel(
                 .any { it != TriState.DISABLED } ||
                 prefs.includedTags.isNotEmpty() ||
                 prefs.excludedTags.isNotEmpty() ||
-                prefs.rankedOnly
+                prefs.rankedOnly ||
+                prefs.crossLibraryCategoryId != null
         }
             .distinctUntilChanged()
             .onEach {
@@ -888,8 +903,9 @@ class LibraryViewModel(
     }
 
     private fun hasInMemoryFilters(prefs: ItemPreferences, trackingFilters: Map<Long, TriState>): Boolean {
-        return prefs.activeLibrary == 2 ||
-            prefs.secondaryLibraryIds.isNotEmpty() ||
+        return prefs.activeLibrary != 1 ||
+            prefs.excludedFromDefaultLibraryIds.isNotEmpty() ||
+            prefs.crossLibraryCategoryId != null ||
             prefs.rankedOnly ||
             prefs.downloadedFilter != TriState.DISABLED ||
             prefs.filterNovel != TriState.DISABLED ||
@@ -1104,8 +1120,14 @@ class LibraryViewModel(
             .orEmpty()
 
         return filter@{
-            val inSecondaryLibrary = it.id in preferences.secondaryLibraryIds
-            val libraryPasses = if (preferences.activeLibrary == 2) inSecondaryLibrary else !inSecondaryLibrary
+            val crossCatId = preferences.crossLibraryCategoryId
+            val libraryPasses = if (crossCatId != null) {
+                crossCatId in it.libraryManga.categories
+            } else if (preferences.activeLibrary == 1) {
+                it.id !in preferences.excludedFromDefaultLibraryIds
+            } else {
+                it.id in preferences.customLibraryEntries[preferences.activeLibrary].orEmpty()
+            }
             if (!libraryPasses) return@filter false
 
             if (preferences.rankedOnly && it.id !in preferences.entryRanks) return@filter false
@@ -1409,13 +1431,13 @@ class LibraryViewModel(
             ) { arr -> arr },
             combine(
                 FilteredLibraryStore.activeLibrary,
-                FilteredLibraryStore.secondaryLibraryIds,
+                FilteredLibraryStore.excludedFromDefaultIds,
+                FilteredLibraryStore.customLibraryEntries,
                 FilteredLibraryStore.sortByRank,
                 FilteredLibraryStore.rankedOnly,
                 FilteredLibraryStore.entryRanks,
-            ) { activeLib, secondaryIds, sortByRank, rankedOnly, entryRanks ->
-                arrayOf(activeLib, secondaryIds, sortByRank, rankedOnly, entryRanks)
-            },
+                FilteredLibraryStore.crossLibraryCategoryId,
+            ) { arr -> arr },
         ) { first, second, third, libraryFilter ->
             ItemPreferences(
                 downloadBadge = first[0] as Boolean,
@@ -1441,10 +1463,12 @@ class LibraryViewModel(
                 filterChapterCount = third[6] as TriState,
                 filterChapterCountThreshold = third[7] as Int,
                 activeLibrary = libraryFilter[0] as Int,
-                secondaryLibraryIds = @Suppress("UNCHECKED_CAST") (libraryFilter[1] as Set<Long>),
-                sortByRank = libraryFilter[2] as Boolean,
-                rankedOnly = libraryFilter[3] as Boolean,
-                entryRanks = @Suppress("UNCHECKED_CAST") (libraryFilter[4] as Map<Long, Int>),
+                excludedFromDefaultLibraryIds = @Suppress("UNCHECKED_CAST") (libraryFilter[1] as Set<Long>),
+                customLibraryEntries = @Suppress("UNCHECKED_CAST") (libraryFilter[2] as Map<Int, Set<Long>>),
+                sortByRank = libraryFilter[3] as Boolean,
+                rankedOnly = libraryFilter[4] as Boolean,
+                entryRanks = @Suppress("UNCHECKED_CAST") (libraryFilter[5] as Map<Long, Int>),
+                crossLibraryCategoryId = libraryFilter[6] as Long?,
             )
         }
     }
@@ -1888,8 +1912,8 @@ class LibraryViewModel(
         return state.getItemsForCategoryId(state.activeCategory?.id).randomOrNull()
     }
 
-    /** Categories visible in this tab, filtered by the tab's content type. */
-    private fun categoriesForType(): kotlinx.coroutines.flow.Flow<List<Category>> = when (type) {
+    /** All categories matching this tab's content type (unfiltered by active library). */
+    private fun categoriesForTypeBase(): kotlinx.coroutines.flow.Flow<List<Category>> = when (type) {
         LibraryType.All -> getCategories.subscribe()
         LibraryType.Manga ->
             @Suppress("ktlint:standard:max-line-length")
@@ -1907,6 +1931,27 @@ class LibraryViewModel(
                         it.contentType == Category.CONTENT_TYPE_NOVEL
                 }
             }
+    }
+
+    /** Categories visible in this tab, scoped per library (or to the cross-library category filter). */
+    private fun categoriesForType(): kotlinx.coroutines.flow.Flow<List<Category>> {
+        return combine(
+            categoriesForTypeBase(),
+            FilteredLibraryStore.activeLibrary,
+            FilteredLibraryStore.libraryCategoryIds,
+            FilteredLibraryStore.crossLibraryCategoryId,
+        ) { categories, activeLib, libCategoryMap, crossCatId ->
+            if (crossCatId != null) {
+                categories.filter { it.id == crossCatId }.ifEmpty { categories }
+            } else {
+                val allowedIds = libCategoryMap[activeLib]
+                if (allowedIds == null) {
+                    categories
+                } else {
+                    categories.filter { it.isSystemCategory || it.id in allowedIds }
+                }
+            }
+        }
     }
 
     private fun TriState.toSpecInt(): Int = when (this) {
@@ -1950,8 +1995,43 @@ class LibraryViewModel(
         FilteredLibraryStore.setActiveLibrary(appContext, library)
     }
 
+    fun addLibrary(name: String): Int {
+        return FilteredLibraryStore.addLibrary(appContext, name)
+    }
+
     fun renameLibrary(library: Int, name: String) {
         FilteredLibraryStore.renameLibrary(appContext, library, name)
+    }
+
+    fun deleteLibrary(libraryId: Int) {
+        if (state.value.activeLibrary == libraryId) {
+            clearSelection()
+        }
+        FilteredLibraryStore.deleteLibrary(appContext, libraryId)
+    }
+
+    fun openChangeLibraryDialog() {
+        val mangaList = state.value.selectedManga
+        if (mangaList.isEmpty()) return
+        val libraries = state.value.libraries
+        val perManga = mangaList.map { manga -> FilteredLibraryStore.getLibraryIdsForEntry(manga.id) }
+        val preselected = libraries.toCommonCheckboxState({ it.id }, perManga)
+        state.update { it.copy(dialog = Dialog.ChangeLibrary(mangaList, preselected)) }
+    }
+
+    fun setMangaLibraries(
+        mangaList: List<Manga>,
+        addLibraries: List<Int>,
+        removeLibraries: List<Int>,
+    ) {
+        val ids = mangaList.mapTo(HashSet()) { it.id }
+        FilteredLibraryStore.updateEntriesLibraries(
+            context = appContext,
+            ids = ids,
+            addLibraryIds = addLibraries.toSet(),
+            removeLibraryIds = removeLibraries.toSet(),
+        )
+        clearSelection()
     }
 
     fun moveSelectionToOtherLibrary() {
@@ -1975,6 +2055,15 @@ class LibraryViewModel(
 
     fun toggleRankedOnly() {
         FilteredLibraryStore.setRankedOnly(appContext, !state.value.rankedOnly)
+    }
+
+    fun setCrossLibraryCategoryFilter(categoryId: Long?) {
+        clearSelection()
+        FilteredLibraryStore.setCrossLibraryCategoryId(appContext, categoryId)
+    }
+
+    fun setLibraryCategories(libraryId: Int, categoryIds: Set<Long>?) {
+        FilteredLibraryStore.setLibraryCategories(appContext, libraryId, categoryIds)
     }
 
     fun toggleSelection(category: Category, manga: LibraryManga) {
@@ -2728,9 +2817,19 @@ class LibraryViewModel(
         return dp[s1.length][s2.length]
     }
 
+    @Immutable
+    data class CustomLibrary(
+        val id: Int,
+        val name: String,
+    )
+
     data class DuplicateGroup(val items: List<LibraryItem>)
 
     sealed interface Dialog {
+        data class ChangeLibrary(
+            val manga: List<Manga>,
+            val initialSelection: List<CheckboxState<CustomLibrary>>,
+        ) : Dialog
         data object SettingsSheet : Dialog
         data object MassImport : Dialog
         data object ImportEpub : Dialog
@@ -2781,10 +2880,12 @@ class LibraryViewModel(
         val filterChapterCount: TriState = TriState.DISABLED,
         val filterChapterCountThreshold: Int = 10,
         val activeLibrary: Int = 1,
-        val secondaryLibraryIds: Set<Long> = emptySet(),
+        val excludedFromDefaultLibraryIds: Set<Long> = emptySet(),
+        val customLibraryEntries: Map<Int, Set<Long>> = emptyMap(),
         val sortByRank: Boolean = true,
         val rankedOnly: Boolean = false,
         val entryRanks: Map<Long, Int> = emptyMap(),
+        val crossLibraryCategoryId: Long? = null,
     ) {
         val downloadedFilter: TriState
             get() = if (globalFilterDownloaded) TriState.ENABLED_IS else filterDownloaded
@@ -2832,11 +2933,18 @@ class LibraryViewModel(
     data class State(
         val isInitialized: Boolean = false,
         val activeLibrary: Int = 1,
+        val libraries: List<CustomLibrary> = listOf(
+            CustomLibrary(1, "Library 1"),
+            CustomLibrary(2, "Library 2"),
+        ),
         val library1Name: String = "Library 1",
         val library2Name: String = "Library 2",
         val sortByRank: Boolean = true,
         val rankedOnly: Boolean = false,
         val entryRanks: Map<Long, Int> = emptyMap(),
+        val libraryCategoryIds: Map<Int, Set<Long>> = emptyMap(),
+        val crossLibraryCategoryId: Long? = null,
+        val allTypeCategories: List<Category> = emptyList(),
         val isLoading: Boolean = true,
         val isQueryRunning: Boolean = false,
         val toolbarQuery: String? = null, // What's shown in the search box
@@ -2931,20 +3039,31 @@ private object FilteredLibraryStore {
     private const val KEY_SECONDARY_IDS = "secondary_library_ids"
     private const val KEY_LIBRARY_1_NAME = "library_1_name"
     private const val KEY_LIBRARY_2_NAME = "library_2_name"
+    private const val KEY_LIBRARIES_JSON = "libraries_json"
+    private const val KEY_NEXT_LIBRARY_ID = "next_library_id"
+    private const val KEY_EXCLUDED_DEFAULT_IDS = "excluded_default_ids"
+    private const val KEY_CUSTOM_ENTRIES_PREFIX = "library_entries_"
+    private const val KEY_LIBRARY_CATS_PREFIX = "library_cats_"
+    private const val KEY_CROSS_LIB_CATEGORY = "cross_lib_category"
     private const val KEY_ENTRY_RANKS = "entry_ranks"
     private const val KEY_SORT_BY_RANK = "sort_by_rank"
     private const val KEY_RANKED_ONLY = "ranked_only"
-    private const val DEFAULT_LIBRARY_1_NAME = "Library 1"
-    private const val DEFAULT_LIBRARY_2_NAME = "Library 2"
     private const val MAX_NAME_LENGTH = 24
 
     @Volatile
     private var initialized = false
 
     val activeLibrary = MutableStateFlow(1)
-    val secondaryLibraryIds = MutableStateFlow<Set<Long>>(emptySet())
-    val library1Name = MutableStateFlow(DEFAULT_LIBRARY_1_NAME)
-    val library2Name = MutableStateFlow(DEFAULT_LIBRARY_2_NAME)
+    val libraries = MutableStateFlow(
+        listOf(
+            LibraryViewModel.CustomLibrary(1, "Library 1"),
+            LibraryViewModel.CustomLibrary(2, "Library 2"),
+        ),
+    )
+    val excludedFromDefaultIds = MutableStateFlow<Set<Long>>(emptySet())
+    val customLibraryEntries = MutableStateFlow<Map<Int, Set<Long>>>(emptyMap())
+    val libraryCategoryIds = MutableStateFlow<Map<Int, Set<Long>>>(emptyMap())
+    val crossLibraryCategoryId = MutableStateFlow<Long?>(null)
     val entryRanks = MutableStateFlow<Map<Long, Int>>(emptyMap())
     val sortByRank = MutableStateFlow(true)
     val rankedOnly = MutableStateFlow(false)
@@ -2954,18 +3073,70 @@ private object FilteredLibraryStore {
         synchronized(this) {
             if (initialized) return
             val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            activeLibrary.value = prefs.getInt(KEY_ACTIVE_LIBRARY, 1).coerceIn(1, 2)
-            secondaryLibraryIds.value = prefs.getStringSet(KEY_SECONDARY_IDS, emptySet())
+
+            val loadedLibs = prefs.getString(KEY_LIBRARIES_JSON, null)?.let { raw ->
+                runCatching {
+                    val arr = org.json.JSONArray(raw)
+                    buildList {
+                        for (i in 0 until arr.length()) {
+                            val obj = arr.getJSONObject(i)
+                            add(LibraryViewModel.CustomLibrary(obj.getInt("id"), obj.getString("name")))
+                        }
+                    }
+                }.getOrNull()
+            }?.takeIf { it.isNotEmpty() } ?: run {
+                val name1 = prefs.getString(KEY_LIBRARY_1_NAME, null)?.trim()?.ifEmpty { null } ?: "Library 1"
+                val name2 = prefs.getString(KEY_LIBRARY_2_NAME, null)?.trim()?.ifEmpty { null } ?: "Library 2"
+                val migrated = listOf(
+                    LibraryViewModel.CustomLibrary(1, name1),
+                    LibraryViewModel.CustomLibrary(2, name2),
+                )
+                val legacySecondary = prefs.getStringSet(KEY_SECONDARY_IDS, emptySet())
+                    .orEmpty()
+                    .mapNotNullTo(HashSet()) { it.toLongOrNull() }
+                if (legacySecondary.isNotEmpty()) {
+                    val serialized = legacySecondary.mapTo(HashSet()) { it.toString() }
+                    prefs.edit()
+                        .putStringSet("${KEY_CUSTOM_ENTRIES_PREFIX}2", serialized)
+                        .putStringSet(KEY_EXCLUDED_DEFAULT_IDS, serialized)
+                        .apply()
+                }
+                saveLibrariesList(prefs, migrated)
+                migrated
+            }
+
+            libraries.value = loadedLibs
+            val validIds = loadedLibs.mapTo(HashSet()) { it.id }
+            val savedActive = prefs.getInt(KEY_ACTIVE_LIBRARY, 1)
+            activeLibrary.value = if (savedActive in validIds) savedActive else 1
+
+            excludedFromDefaultIds.value = prefs.getStringSet(KEY_EXCLUDED_DEFAULT_IDS, emptySet())
                 .orEmpty()
                 .mapNotNullTo(HashSet()) { it.toLongOrNull() }
-            library1Name.value = prefs.getString(KEY_LIBRARY_1_NAME, null)
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
-                ?: DEFAULT_LIBRARY_1_NAME
-            library2Name.value = prefs.getString(KEY_LIBRARY_2_NAME, null)
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
-                ?: DEFAULT_LIBRARY_2_NAME
+
+            val entriesMap = HashMap<Int, Set<Long>>()
+            for (lib in loadedLibs) {
+                if (lib.id == 1) continue
+                entriesMap[lib.id] = prefs.getStringSet("$KEY_CUSTOM_ENTRIES_PREFIX${lib.id}", emptySet())
+                    .orEmpty()
+                    .mapNotNullTo(HashSet()) { it.toLongOrNull() }
+            }
+            customLibraryEntries.value = entriesMap
+
+            val catsMap = HashMap<Int, Set<Long>>()
+            for (lib in loadedLibs) {
+                val catKey = "$KEY_LIBRARY_CATS_PREFIX${lib.id}"
+                if (prefs.contains(catKey)) {
+                    catsMap[lib.id] = prefs.getStringSet(catKey, emptySet())
+                        .orEmpty()
+                        .mapNotNullTo(HashSet()) { it.toLongOrNull() }
+                }
+            }
+            libraryCategoryIds.value = catsMap
+
+            val savedCrossCat = prefs.getLong(KEY_CROSS_LIB_CATEGORY, -1L)
+            crossLibraryCategoryId.value = savedCrossCat.takeIf { it >= 0L }
+
             entryRanks.value = prefs.getStringSet(KEY_ENTRY_RANKS, emptySet())
                 .orEmpty()
                 .mapNotNull { entry ->
@@ -2982,48 +3153,127 @@ private object FilteredLibraryStore {
         }
     }
 
-    fun setActiveLibrary(context: Context, library: Int) {
-        val normalized = library.coerceIn(1, 2)
-        activeLibrary.value = normalized
+    private fun saveLibrariesList(prefs: android.content.SharedPreferences, list: List<LibraryViewModel.CustomLibrary>) {
+        val arr = org.json.JSONArray()
+        list.forEach { lib ->
+            arr.put(org.json.JSONObject().put("id", lib.id).put("name", lib.name))
+        }
+        prefs.edit().putString(KEY_LIBRARIES_JSON, arr.toString()).apply()
+    }
+
+    fun setActiveLibrary(context: Context, libraryId: Int) {
+        val valid = libraries.value.any { it.id == libraryId }
+        val target = if (valid) libraryId else 1
+        activeLibrary.value = target
         context.applicationContext
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putInt(KEY_ACTIVE_LIBRARY, normalized)
+            .putInt(KEY_ACTIVE_LIBRARY, target)
             .apply()
     }
 
-    fun renameLibrary(context: Context, library: Int, rawName: String) {
-        val normalized = library.coerceIn(1, 2)
-        val defaultName = if (normalized == 1) DEFAULT_LIBRARY_1_NAME else DEFAULT_LIBRARY_2_NAME
-        val cleaned = rawName.trim().take(MAX_NAME_LENGTH).ifEmpty { defaultName }
-        val key = if (normalized == 1) KEY_LIBRARY_1_NAME else KEY_LIBRARY_2_NAME
-
-        if (normalized == 1) {
-            library1Name.value = cleaned
-        } else {
-            library2Name.value = cleaned
+    fun addLibrary(context: Context, rawName: String): Int {
+        synchronized(this) {
+            ensureLoaded(context)
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val maxExisting = libraries.value.maxOfOrNull { it.id } ?: 2
+            val newId = maxOf(prefs.getInt(KEY_NEXT_LIBRARY_ID, maxExisting + 1), maxExisting + 1)
+            val cleaned = rawName.trim().take(MAX_NAME_LENGTH).ifEmpty { "Library $newId" }
+            val updated = libraries.value + LibraryViewModel.CustomLibrary(newId, cleaned)
+            libraries.value = updated
+            customLibraryEntries.value = customLibraryEntries.value + (newId to emptySet())
+            saveLibrariesList(prefs, updated)
+            prefs.edit().putInt(KEY_NEXT_LIBRARY_ID, newId + 1).apply()
+            return newId
         }
+    }
 
-        context.applicationContext
-            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(key, cleaned)
-            .apply()
+    fun renameLibrary(context: Context, libraryId: Int, rawName: String) {
+        synchronized(this) {
+            ensureLoaded(context)
+            val cleaned = rawName.trim().take(MAX_NAME_LENGTH).ifEmpty { "Library $libraryId" }
+            val updated = libraries.value.map {
+                if (it.id == libraryId) it.copy(name = cleaned) else it
+            }
+            libraries.value = updated
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            saveLibrariesList(prefs, updated)
+        }
+    }
+
+    fun deleteLibrary(context: Context, libraryId: Int) {
+        if (libraryId == 1) return
+        synchronized(this) {
+            ensureLoaded(context)
+            val updated = libraries.value.filterNot { it.id == libraryId }
+            libraries.value = updated
+            customLibraryEntries.value = customLibraryEntries.value - libraryId
+            libraryCategoryIds.value = libraryCategoryIds.value - libraryId
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            saveLibrariesList(prefs, updated)
+            prefs.edit()
+                .remove("$KEY_CUSTOM_ENTRIES_PREFIX$libraryId")
+                .remove("$KEY_LIBRARY_CATS_PREFIX$libraryId")
+                .apply()
+            if (activeLibrary.value == libraryId) {
+                setActiveLibrary(context, 1)
+            }
+        }
+    }
+
+    fun getLibraryIdsForEntry(mangaId: Long): Set<Int> {
+        val result = HashSet<Int>()
+        if (mangaId !in excludedFromDefaultIds.value) {
+            result.add(1)
+        }
+        customLibraryEntries.value.forEach { (libId, ids) ->
+            if (mangaId in ids) result.add(libId)
+        }
+        return result
+    }
+
+    fun updateEntriesLibraries(
+        context: Context,
+        ids: Set<Long>,
+        addLibraryIds: Set<Int>,
+        removeLibraryIds: Set<Int>,
+    ) {
+        if (ids.isEmpty()) return
+        synchronized(this) {
+            ensureLoaded(context)
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val editor = prefs.edit()
+
+            var excluded = excludedFromDefaultIds.value
+            if (1 in addLibraryIds) excluded = excluded - ids
+            if (1 in removeLibraryIds) excluded = excluded + ids
+            if (excluded != excludedFromDefaultIds.value) {
+                excludedFromDefaultIds.value = excluded
+                editor.putStringSet(KEY_EXCLUDED_DEFAULT_IDS, excluded.mapTo(HashSet()) { it.toString() })
+            }
+
+            val entriesMap = customLibraryEntries.value.toMutableMap()
+            for (libId in (addLibraryIds + removeLibraryIds)) {
+                if (libId == 1) continue
+                var set = entriesMap[libId].orEmpty()
+                if (libId in addLibraryIds) set = set + ids
+                if (libId in removeLibraryIds) set = set - ids
+                entriesMap[libId] = set
+                editor.putStringSet("$KEY_CUSTOM_ENTRIES_PREFIX$libId", set.mapTo(HashSet()) { it.toString() })
+            }
+            customLibraryEntries.value = entriesMap
+            editor.apply()
+        }
     }
 
     fun moveEntriesToLibrary(context: Context, ids: Set<Long>, targetLibrary: Int) {
-        if (ids.isEmpty()) return
-        val updated = if (targetLibrary == 2) {
-            secondaryLibraryIds.value + ids
-        } else {
-            secondaryLibraryIds.value - ids
-        }
-        secondaryLibraryIds.value = updated
-        context.applicationContext
-            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putStringSet(KEY_SECONDARY_IDS, updated.mapTo(HashSet()) { it.toString() })
-            .apply()
+        val current = activeLibrary.value
+        updateEntriesLibraries(
+            context = context,
+            ids = ids,
+            addLibraryIds = setOf(targetLibrary),
+            removeLibraryIds = if (current != targetLibrary) setOf(current) else emptySet(),
+        )
     }
 
     fun setEntryRanks(context: Context, ids: Set<Long>, rank: Int?) {
@@ -3063,5 +3313,29 @@ private object FilteredLibraryStore {
             .edit()
             .putBoolean(KEY_RANKED_ONLY, enabled)
             .apply()
+    }
+
+    fun setCrossLibraryCategoryId(context: Context, categoryId: Long?) {
+        crossLibraryCategoryId.value = categoryId
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putLong(KEY_CROSS_LIB_CATEGORY, categoryId ?: -1L)
+            .apply()
+    }
+
+    fun setLibraryCategories(context: Context, libraryId: Int, categoryIds: Set<Long>?) {
+        synchronized(this) {
+            ensureLoaded(context)
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val key = "$KEY_LIBRARY_CATS_PREFIX$libraryId"
+            if (categoryIds == null) {
+                libraryCategoryIds.value = libraryCategoryIds.value - libraryId
+                prefs.edit().remove(key).apply()
+            } else {
+                libraryCategoryIds.value = libraryCategoryIds.value + (libraryId to categoryIds)
+                prefs.edit().putStringSet(key, categoryIds.mapTo(HashSet()) { it.toString() }).apply()
+            }
+        }
     }
 }

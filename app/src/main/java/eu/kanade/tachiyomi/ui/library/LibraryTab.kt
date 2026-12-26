@@ -138,14 +138,20 @@ data object LibraryTab : Tab {
         FilteredLibraryDrawer(
             drawerState = drawerState,
             activeLibrary = state.activeLibrary,
-            library1Name = state.library1Name,
-            library2Name = state.library2Name,
+            libraries = state.libraries,
+            allCategories = state.allTypeCategories,
+            libraryCategoryIds = state.libraryCategoryIds,
+            crossLibraryCategoryId = state.crossLibraryCategoryId,
             sortByRank = state.sortByRank,
             rankedOnly = state.rankedOnly,
             rankedCount = state.entryRanks.size,
             gesturesEnabled = !state.selectionMode && state.toolbarQuery == null,
             onSelectLibrary = viewModel::switchLibrary,
+            onAddLibrary = { name -> viewModel.addLibrary(name) },
             onRenameLibrary = viewModel::renameLibrary,
+            onDeleteLibrary = viewModel::deleteLibrary,
+            onSetLibraryCategories = viewModel::setLibraryCategories,
+            onSelectCrossLibraryCategory = viewModel::setCrossLibraryCategoryFilter,
             onToggleSortByRank = viewModel::toggleSortByRank,
             onToggleRankedOnly = viewModel::toggleRankedOnly,
             onOpenNavBarStyle = HomeScreen::openNavBarStyleDialog,
@@ -156,8 +162,9 @@ data object LibraryTab : Tab {
                         defaultTitle = resolveFilteredLibraryTitle(
                             defaultTitle = stringResource(TDMR.strings.label_manga),
                             activeLibrary = state.activeLibrary,
-                            library1Name = state.library1Name,
-                            library2Name = state.library2Name,
+                            libraries = state.libraries,
+                            crossLibraryCategoryId = state.crossLibraryCategoryId,
+                            allCategories = state.allTypeCategories,
                         ),
                         defaultCategoryTitle = stringResource(MR.strings.label_default),
                         page = state.coercedActiveCategoryIndex,
@@ -168,15 +175,8 @@ data object LibraryTab : Tab {
                         selectedCommonRank = state.selectedCommonRank,
                         hasAnySelectedRank = state.hasAnySelectedRank,
                         isSearching = state.toolbarQuery != null,
-                        targetLibraryName = state.targetLibraryName,
                         onOpenDrawer = { scope.launch { drawerState.open() } },
-                        onMoveSelection = {
-                            val targetName = state.targetLibraryName
-                            viewModel.moveSelectionToOtherLibrary()
-                            scope.launch {
-                                snackbarHostState.showSnackbar("Moved selected entries to $targetName")
-                            }
-                        },
+                        onSetLibraries = viewModel::openChangeLibraryDialog,
                         onAssignRank = { rank ->
                             viewModel.assignRankToSelection(rank)
                             scope.launch {
@@ -341,6 +341,18 @@ data object LibraryTab : Tab {
                     onDismissRequest = onDismissRequest,
                     viewModel = settingsViewModel,
                     category = state.activeCategory,
+                )
+            }
+            is LibraryViewModel.Dialog.ChangeLibrary -> {
+                ChangeLibraryDialog(
+                    initialSelection = dialog.initialSelection,
+                    onDismissRequest = onDismissRequest,
+                    onConfirm = { include, exclude ->
+                        viewModel.setMangaLibraries(dialog.manga, include, exclude)
+                        scope.launch {
+                            snackbarHostState.showSnackbar("Updated libraries")
+                        }
+                    },
                 )
             }
             is LibraryViewModel.Dialog.ChangeCategory -> {

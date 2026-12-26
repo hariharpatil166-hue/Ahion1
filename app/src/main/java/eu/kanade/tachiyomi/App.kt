@@ -23,6 +23,8 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.allowRgb565
 import coil3.request.crossfade
 import coil3.util.DebugLogger
+import com.lagradost.nicehttp.Requests
+import com.lagradost.quicknovel.MainActivity
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.createGraphFactory
 import eu.kanade.domain.base.BasePreferences
@@ -155,6 +157,10 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
 
         Injekt = InjektScope(MetroInjektRegistrar(application = this, graphProvider = this))
         graph.inject(this)
+
+        if (isMainProcess) {
+            MainActivity.app = Requests(networkHelper.value.client)
+        }
 
         TelemetryConfig.init(applicationContext)
 
