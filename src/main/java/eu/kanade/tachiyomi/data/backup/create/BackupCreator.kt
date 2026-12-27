@@ -53,7 +53,6 @@ class BackupCreator(
     private val parser: ProtoBuf,
     private val backupPreferences: BackupPreferences,
     private val mangaRepository: MangaRepository,
-    private val getCategories: GetCategories,
     private val sourceManager: SourceManager,
     private val categoriesBackupCreator: CategoriesBackupCreator,
     private val mangaBackupCreator: MangaBackupCreator,
@@ -61,6 +60,7 @@ class BackupCreator(
     private val extensionStoresBackupCreator: ExtensionStoresBackupCreator,
     private val sourcesBackupCreator: SourcesBackupCreator,
     private val backupFileValidator: BackupFileValidator,
+    private val getCategories: GetCategories,
 ) {
     @AssistedFactory
     fun interface Factory {
@@ -91,8 +91,7 @@ class BackupCreator(
                 throw IllegalStateException(context.stringResource(MR.strings.create_backup_file_error))
             }
 
-            val mangaKeyById = HashMap<Long, String>()
-            val backupManga = backupMangas(options, mangaKeyById)
+            val backupManga = backupMangas(options)
 
             file.openOutputStream()
                 .also {
@@ -106,25 +105,12 @@ class BackupCreator(
                         writer.writeEntry(manga)
                         sourceIds += manga.source
                     }
-                    val appPrefs = backupAppPreferences(options).toMutableList()
-                    if (options.libraryEntries || options.appSettings) {
-                        val categoryNameById = getCategories.await().associate { cat -> cat.id to cat.name }
-                        val multiLibJson = FilteredLibraryStore.exportBackupJson(
-                            context = context,
-                            mangaKeyById = mangaKeyById,
-                            categoryNameById = categoryNameById,
-                        )
-                        appPrefs += BackupPreference(
-                            key = FilteredLibraryStore.BACKUP_PREF_KEY,
-                            value = StringPreferenceValue(multiLibJson),
-                        )
-                    }
                     writer.writeMetadata(
                         Backup(
                             backupManga = emptyList(),
                             backupCategories = backupCategories(options),
                             backupSources = backupSources(sourceIds),
-                            backupPreferences = appPrefs,
+                            backupPreferences = backupAppPreferences(options),
                             backupExtensionStores = backupExtensionStores(options),
                             backupSourcePreferences = backupSourcePreferences(options),
                         ),
@@ -156,10 +142,7 @@ class BackupCreator(
         return categoriesBackupCreator()
     }
 
-    private fun backupMangas(
-        options: BackupOptions,
-        mangaKeyById: MutableMap<Long, String>,
-    ): Flow<BackupManga> = flow {
+    private fun backupMangas(options: BackupOptions): Flow<BackupManga> = flow {
         if (!options.libraryEntries) return@flow
 
         // Favorites are keyset-paged so a very large library is never fully resident at once
@@ -168,9 +151,7 @@ class BackupCreator(
             val page = mangaRepository.getFavoritesAfter(afterId, FAVORITES_PAGE_SIZE)
             if (page.isEmpty()) break
             afterId = page.last().id
-            val included = page.filter { isIncluded(it, options) }
-            included.forEach { mangaKeyById[it.id] = "${it.source}|${it.url}" }
-            emitAll(mangaBackupCreator(included, options))
+            emitAll(mangaBackupCreator(page.filter { isIncluded(it, options) }, options))
         }
         if (options.readEntries) {
             val nonFavoriteManga = mangaRepository.getReadMangaNotInLibrary()
@@ -188,10 +169,40 @@ class BackupCreator(
         return sourcesBackupCreator(sourceIds)
     }
 
-    private fun backupAppPreferences(options: BackupOptions): List<BackupPreference> {
-        if (!options.appSettings) return emptyList()
+    private suspend fun loadAllFavorites(): List<Manga> {
+        val result = mutableListOf<Manga>()
+        var afterId = 0L
+        while (true) {
+            val page = mangaRepository.getFavoritesAfter(afterId, FAVORITES_PAGE_SIZE)
+            if (page.isEmpty()) break
+            afterId = page.last().id
+            result.addAll(page)
+        }
+        return result
+    }
 
-        return preferenceBackupCreator.createApp(includePrivatePreferences = options.privateSettings)
+    private suspend fun backupAppPreferences(options: BackupOptions): List<BackupPreference> {
+        val base = if (options.appSettings) {
+            preferenceBackupCreator.createApp(includePrivatePreferences = options.privateSettings)
+        } else {
+            emptyList()
+        }
+        if (!options.appSettings && !options.libraryEntries) return base
+
+        val filteredJson = runCatching {
+            val allFavorites = loadAllFavorites()
+            val allCategories = getCategories.await()
+            FilteredLibraryStore.exportBackupJson(context, allFavorites, allCategories)
+        }.getOrNull()
+
+        return if (!filteredJson.isNullOrBlank()) {
+            base + BackupPreference(
+                key = FilteredLibraryStore.BACKUP_PREF_KEY,
+                value = StringPreferenceValue(filteredJson),
+            )
+        } else {
+            base
+        }
     }
 
     private suspend fun backupExtensionStores(options: BackupOptions): List<BackupExtensionStore> {

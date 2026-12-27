@@ -253,9 +253,17 @@ class LibraryViewModel(
                 FilteredLibraryStore.entryRanks,
                 ::Triple,
             ),
-            ::Pair,
+            combine(
+                FilteredLibraryStore.entryStatusOverrides,
+                FilteredLibraryStore.statusFilter,
+                FilteredLibraryStore.unlockedSecretSession,
+                FilteredLibraryStore.secretPinHash,
+            ) { statusMap, statusFilter, unlocked, pinHash ->
+                arrayOf(statusMap, statusFilter, unlocked, pinHash)
+            },
+            ::Triple,
         )
-            .onEach { (libArr, rankInfo) ->
+            .onEach { (libArr, rankInfo, extraArr) ->
                 val active = libArr[0] as Int
                 @Suppress("UNCHECKED_CAST")
                 val libs = libArr[1] as List<CustomLibrary>
@@ -263,6 +271,11 @@ class LibraryViewModel(
                 val libCats = libArr[2] as Map<Int, Set<Long>>
                 val crossCat = libArr[3] as Long?
                 val (sortByRank, rankedOnly, entryRanks) = rankInfo
+                @Suppress("UNCHECKED_CAST")
+                val statusOverrides = extraArr[0] as Map<Long, Int>
+                val statusFilter = extraArr[1] as Int?
+                val unlockedSecret = extraArr[2] as Boolean
+                val pinHash = extraArr[3] as String?
                 state.update {
                     it.copy(
                         activeLibrary = active,
@@ -274,6 +287,10 @@ class LibraryViewModel(
                         sortByRank = sortByRank,
                         rankedOnly = rankedOnly,
                         entryRanks = entryRanks,
+                        entryStatusOverrides = statusOverrides,
+                        statusFilter = statusFilter,
+                        unlockedSecretSession = unlockedSecret,
+                        hasSecretPin = !pinHash.isNullOrBlank(),
                     )
                 }
             }
@@ -331,7 +348,8 @@ class LibraryViewModel(
                 prefs.includedTags.isNotEmpty() ||
                 prefs.excludedTags.isNotEmpty() ||
                 prefs.rankedOnly ||
-                prefs.crossLibraryCategoryId != null
+                prefs.crossLibraryCategoryId != null ||
+                prefs.statusFilter != null
         }
             .distinctUntilChanged()
             .onEach {
@@ -751,7 +769,7 @@ class LibraryViewModel(
             filterUnread = prefs.filterUnread.toSpecInt(),
             filterStarted = prefs.filterStarted.toSpecInt(),
             filterBookmarked = prefs.filterBookmarked.toSpecInt(),
-            filterCompleted = prefs.filterCompleted.toSpecInt(),
+            filterCompleted = if (prefs.entryStatusOverrides.isEmpty()) prefs.filterCompleted.toSpecInt() else 0,
             filterIntervalCustom = if (prefs.skipOutsideReleasePeriod) prefs.filterIntervalCustom.toSpecInt() else 0,
             filterChapterCount = prefs.filterChapterCount.toSpecInt(),
             filterChapterCountThreshold = prefs.filterChapterCountThreshold,
@@ -907,6 +925,9 @@ class LibraryViewModel(
             prefs.excludedFromDefaultLibraryIds.isNotEmpty() ||
             prefs.crossLibraryCategoryId != null ||
             prefs.rankedOnly ||
+            prefs.statusFilter != null ||
+            prefs.entryStatusOverrides.isNotEmpty() ||
+            prefs.secretLibraryIds.isNotEmpty() ||
             prefs.downloadedFilter != TriState.DISABLED ||
             prefs.filterNovel != TriState.DISABLED ||
             prefs.filterNoTags != TriState.DISABLED ||
@@ -1120,17 +1141,27 @@ class LibraryViewModel(
             .orEmpty()
 
         return filter@{
+            val unlockedSecret = preferences.unlockedSecretSession
+            val isInAnySecret = preferences.secretLibraryIds.any { secId ->
+                it.id in preferences.customLibraryEntries[secId].orEmpty()
+            }
             val crossCatId = preferences.crossLibraryCategoryId
             val libraryPasses = if (crossCatId != null) {
-                crossCatId in it.libraryManga.categories
+                (!isInAnySecret || unlockedSecret) && crossCatId in it.libraryManga.categories
+            } else if (preferences.activeLibrary in preferences.secretLibraryIds) {
+                unlockedSecret && it.id in preferences.customLibraryEntries[preferences.activeLibrary].orEmpty()
             } else if (preferences.activeLibrary == 1) {
-                it.id !in preferences.excludedFromDefaultLibraryIds
+                (!isInAnySecret || unlockedSecret) && it.id !in preferences.excludedFromDefaultLibraryIds
             } else {
-                it.id in preferences.customLibraryEntries[preferences.activeLibrary].orEmpty()
+                (!isInAnySecret || unlockedSecret) && it.id in preferences.customLibraryEntries[preferences.activeLibrary].orEmpty()
             }
             if (!libraryPasses) return@filter false
 
             if (preferences.rankedOnly && it.id !in preferences.entryRanks) return@filter false
+
+            val effectiveStatus = preferences.entryStatusOverrides[it.id] ?: it.libraryManga.manga.status.toInt()
+            val statusFilterVal = preferences.statusFilter
+            if (statusFilterVal != null && effectiveStatus != statusFilterVal) return@filter false
 
             // Quick exit for some checks that are fast
             val downloadPasses = applyFilter(filterDownloaded) {
@@ -1151,7 +1182,7 @@ class LibraryViewModel(
             if (!bookmarkedPasses) return@filter false
 
             val completedPasses = applyFilter(filterCompleted) {
-                it.libraryManga.manga.status.toInt() == SManga.COMPLETED
+                effectiveStatus == SManga.COMPLETED
             }
             if (!completedPasses) return@filter false
 
@@ -1437,6 +1468,10 @@ class LibraryViewModel(
                 FilteredLibraryStore.rankedOnly,
                 FilteredLibraryStore.entryRanks,
                 FilteredLibraryStore.crossLibraryCategoryId,
+                FilteredLibraryStore.entryStatusOverrides,
+                FilteredLibraryStore.statusFilter,
+                FilteredLibraryStore.unlockedSecretSession,
+                FilteredLibraryStore.libraries,
             ) { arr -> arr },
         ) { first, second, third, libraryFilter ->
             ItemPreferences(
@@ -1469,6 +1504,12 @@ class LibraryViewModel(
                 rankedOnly = libraryFilter[4] as Boolean,
                 entryRanks = @Suppress("UNCHECKED_CAST") (libraryFilter[5] as Map<Long, Int>),
                 crossLibraryCategoryId = libraryFilter[6] as Long?,
+                entryStatusOverrides = @Suppress("UNCHECKED_CAST") (libraryFilter[7] as Map<Long, Int>),
+                statusFilter = libraryFilter[8] as Int?,
+                unlockedSecretSession = libraryFilter[9] as Boolean,
+                secretLibraryIds = @Suppress("UNCHECKED_CAST") (libraryFilter[10] as List<CustomLibrary>)
+                    .filter { it.isSecret }
+                    .mapTo(HashSet()) { it.id },
             )
         }
     }
@@ -2013,7 +2054,7 @@ class LibraryViewModel(
     fun openChangeLibraryDialog() {
         val mangaList = state.value.selectedManga
         if (mangaList.isEmpty()) return
-        val libraries = state.value.libraries
+        val libraries = state.value.visibleLibraries
         val perManga = mangaList.map { manga ->
             FilteredLibraryStore.getLibraryIdsForEntry(manga.id).mapTo(HashSet()) { it.toLong() }
         }
@@ -2066,6 +2107,38 @@ class LibraryViewModel(
 
     fun setLibraryCategories(libraryId: Int, categoryIds: Set<Long>?) {
         FilteredLibraryStore.setLibraryCategories(appContext, libraryId, categoryIds)
+    }
+
+    fun setStatusOverrideForSelection(status: Int?) {
+        val selectedIds = state.value.selection
+        if (selectedIds.isEmpty()) return
+        FilteredLibraryStore.setEntryStatusOverrides(appContext, selectedIds, status)
+        clearSelection()
+    }
+
+    fun setStatusFilter(status: Int?) {
+        clearSelection()
+        FilteredLibraryStore.setStatusFilter(appContext, status)
+    }
+
+    fun setLibrarySecret(libraryId: Int, secret: Boolean) {
+        FilteredLibraryStore.setLibrarySecret(appContext, libraryId, secret)
+    }
+
+    fun setSecretPin(pin: String?) {
+        FilteredLibraryStore.setSecretPin(appContext, pin)
+    }
+
+    fun unlockSecretLibrariesWithPin(pin: String): Boolean {
+        if (!FilteredLibraryStore.verifySecretPin(pin)) return false
+        clearSelection()
+        FilteredLibraryStore.unlockSecretLibraries(appContext, switchToFirstSecret = true)
+        return true
+    }
+
+    fun lockSecretLibraries() {
+        clearSelection()
+        FilteredLibraryStore.lockSecretLibraries(appContext)
     }
 
     fun toggleSelection(category: Category, manga: LibraryManga) {
@@ -2823,6 +2896,7 @@ class LibraryViewModel(
     data class CustomLibrary(
         val id: Int,
         val name: String,
+        val isSecret: Boolean = false,
     )
 
     data class DuplicateGroup(val items: List<LibraryItem>)
@@ -2888,6 +2962,10 @@ class LibraryViewModel(
         val rankedOnly: Boolean = false,
         val entryRanks: Map<Long, Int> = emptyMap(),
         val crossLibraryCategoryId: Long? = null,
+        val entryStatusOverrides: Map<Long, Int> = emptyMap(),
+        val statusFilter: Int? = null,
+        val unlockedSecretSession: Boolean = false,
+        val secretLibraryIds: Set<Int> = emptySet(),
     ) {
         val downloadedFilter: TriState
             get() = if (globalFilterDownloaded) TriState.ENABLED_IS else filterDownloaded
@@ -2946,6 +3024,10 @@ class LibraryViewModel(
         val entryRanks: Map<Long, Int> = emptyMap(),
         val libraryCategoryIds: Map<Int, Set<Long>> = emptyMap(),
         val crossLibraryCategoryId: Long? = null,
+        val entryStatusOverrides: Map<Long, Int> = emptyMap(),
+        val statusFilter: Int? = null,
+        val unlockedSecretSession: Boolean = false,
+        val hasSecretPin: Boolean = false,
         val allTypeCategories: List<Category> = emptyList(),
         val isLoading: Boolean = true,
         val isQueryRunning: Boolean = false,
@@ -2994,6 +3076,22 @@ class LibraryViewModel(
         val hasAnySelectedRank: Boolean
             get() = selection.any { it in entryRanks }
 
+        val visibleLibraries: List<CustomLibrary>
+            get() = if (unlockedSecretSession) libraries else libraries.filterNot { it.isSecret }
+
+        val hasSecretLibrary: Boolean
+            get() = libraries.any { it.isSecret }
+
+        val selectedCommonStatusOverride: Int?
+            get() {
+                if (selection.isEmpty()) return null
+                val statuses = selection.map { entryStatusOverrides[it] }.distinct()
+                return if (statuses.size == 1) statuses.first() else null
+            }
+
+        val hasAnySelectedStatusOverride: Boolean
+            get() = selection.any { it in entryStatusOverrides }
+
         val selectedManga by lazy {
             selection.mapNotNull { libraryData.favoritesById[it]?.libraryManga?.manga ?: pagedSelection[it] }
         }
@@ -3035,6 +3133,16 @@ class LibraryViewModel(
     }
 }
 
+internal fun statusLabel(status: Int): String = when (status) {
+    SManga.ONGOING -> "Ongoing"
+    SManga.COMPLETED -> "Completed"
+    SManga.LICENSED -> "Licensed"
+    SManga.PUBLISHING_FINISHED -> "Publishing Finished"
+    SManga.CANCELLED -> "Cancelled"
+    SManga.ON_HIATUS -> "On Hiatus"
+    else -> "Unknown"
+}
+
 internal object FilteredLibraryStore {
     const val BACKUP_PREF_KEY = "tsundoku_filtered_libraries_backup_v1"
 
@@ -3052,6 +3160,9 @@ internal object FilteredLibraryStore {
     private const val KEY_ENTRY_RANKS = "entry_ranks"
     private const val KEY_SORT_BY_RANK = "sort_by_rank"
     private const val KEY_RANKED_ONLY = "ranked_only"
+    private const val KEY_ENTRY_STATUS_OVERRIDES = "entry_status_overrides"
+    private const val KEY_STATUS_FILTER = "status_filter"
+    private const val KEY_SECRET_PIN_HASH = "secret_pin_hash"
     private const val MAX_NAME_LENGTH = 24
 
     @Volatile
@@ -3071,6 +3182,20 @@ internal object FilteredLibraryStore {
     val entryRanks = MutableStateFlow<Map<Long, Int>>(emptyMap())
     val sortByRank = MutableStateFlow(true)
     val rankedOnly = MutableStateFlow(false)
+    val entryStatusOverrides = MutableStateFlow<Map<Long, Int>>(emptyMap())
+    val statusFilter = MutableStateFlow<Int?>(null)
+    val secretPinHash = MutableStateFlow<String?>(null)
+    val unlockedSecretSession = MutableStateFlow(false)
+    val membershipVersion = MutableStateFlow(0L)
+
+    private fun bumpMembershipVersion() {
+        membershipVersion.value = membershipVersion.value + 1L
+    }
+
+    private fun sha256Hex(input: String): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
 
     fun ensureLoaded(context: Context) {
         if (initialized) return
@@ -3084,7 +3209,14 @@ internal object FilteredLibraryStore {
                     buildList {
                         for (i in 0 until arr.length()) {
                             val obj = arr.getJSONObject(i)
-                            add(LibraryViewModel.CustomLibrary(obj.getInt("id"), obj.getString("name")))
+                            val id = obj.getInt("id")
+                            add(
+                                LibraryViewModel.CustomLibrary(
+                                    id = id,
+                                    name = obj.getString("name"),
+                                    isSecret = if (id == 1) false else obj.optBoolean("isSecret", false),
+                                ),
+                            )
                         }
                     }
                 }.getOrNull()
@@ -3092,8 +3224,8 @@ internal object FilteredLibraryStore {
                 val name1 = prefs.getString(KEY_LIBRARY_1_NAME, null)?.trim()?.ifEmpty { null } ?: "Library 1"
                 val name2 = prefs.getString(KEY_LIBRARY_2_NAME, null)?.trim()?.ifEmpty { null } ?: "Library 2"
                 val migrated = listOf(
-                    LibraryViewModel.CustomLibrary(1, name1),
-                    LibraryViewModel.CustomLibrary(2, name2),
+                    LibraryViewModel.CustomLibrary(1, name1, false),
+                    LibraryViewModel.CustomLibrary(2, name2, false),
                 )
                 val legacySecondary = prefs.getStringSet(KEY_SECONDARY_IDS, emptySet())
                     .orEmpty()
@@ -3110,9 +3242,14 @@ internal object FilteredLibraryStore {
             }
 
             libraries.value = loadedLibs
-            val validIds = loadedLibs.mapTo(HashSet()) { it.id }
             val savedActive = prefs.getInt(KEY_ACTIVE_LIBRARY, 1)
-            activeLibrary.value = if (savedActive in validIds) savedActive else 1
+            val activeObj = loadedLibs.firstOrNull { it.id == savedActive }
+            // Never launch directly into a locked secret library on cold start
+            activeLibrary.value = if (activeObj != null && (!activeObj.isSecret || unlockedSecretSession.value)) {
+                savedActive
+            } else {
+                1
+            }
 
             excludedFromDefaultIds.value = prefs.getStringSet(KEY_EXCLUDED_DEFAULT_IDS, emptySet())
                 .orEmpty()
@@ -3153,26 +3290,87 @@ internal object FilteredLibraryStore {
                 .toMap()
             sortByRank.value = prefs.getBoolean(KEY_SORT_BY_RANK, true)
             rankedOnly.value = prefs.getBoolean(KEY_RANKED_ONLY, false)
+
+            entryStatusOverrides.value = prefs.getStringSet(KEY_ENTRY_STATUS_OVERRIDES, emptySet())
+                .orEmpty()
+                .mapNotNull { entry ->
+                    val parts = entry.split(':')
+                    if (parts.size != 2) return@mapNotNull null
+                    val id = parts[0].toLongOrNull() ?: return@mapNotNull null
+                    val status = parts[1].toIntOrNull() ?: return@mapNotNull null
+                    id to status
+                }
+                .toMap()
+            val savedStatusFilter = prefs.getInt(KEY_STATUS_FILTER, -1)
+            statusFilter.value = savedStatusFilter.takeIf { it >= 0 }
+            secretPinHash.value = prefs.getString(KEY_SECRET_PIN_HASH, null)?.takeIf { it.isNotBlank() }
+
             initialized = true
+            bumpMembershipVersion()
         }
     }
 
     private fun saveLibrariesList(prefs: android.content.SharedPreferences, list: List<LibraryViewModel.CustomLibrary>) {
         val arr = org.json.JSONArray()
         list.forEach { lib ->
-            arr.put(org.json.JSONObject().put("id", lib.id).put("name", lib.name))
+            arr.put(
+                org.json.JSONObject()
+                    .put("id", lib.id)
+                    .put("name", lib.name)
+                    .put("isSecret", if (lib.id == 1) false else lib.isSecret),
+            )
         }
         prefs.edit().putString(KEY_LIBRARIES_JSON, arr.toString()).apply()
     }
 
+    fun isEntryInAnySecretLibrary(mangaId: Long): Boolean {
+        val entries = customLibraryEntries.value
+        return libraries.value.any { lib -> lib.isSecret && mangaId in entries[lib.id].orEmpty() }
+    }
+
+    fun isEntryInLibrary(
+        mangaId: Long,
+        libraryId: Int,
+        includeLockedSecret: Boolean = unlockedSecretSession.value,
+    ): Boolean {
+        val target = libraries.value.firstOrNull { it.id == libraryId }
+        if (target?.isSecret == true) {
+            if (!includeLockedSecret) return false
+            return mangaId in customLibraryEntries.value[libraryId].orEmpty()
+        }
+        if (!includeLockedSecret && isEntryInAnySecretLibrary(mangaId)) {
+            return false
+        }
+        return if (libraryId == 1) {
+            mangaId !in excludedFromDefaultIds.value
+        } else {
+            mangaId in customLibraryEntries.value[libraryId].orEmpty()
+        }
+    }
+
+    fun isEntryInActiveLibrary(mangaId: Long): Boolean {
+        return isEntryInLibrary(mangaId, activeLibrary.value)
+    }
+
+    fun getEffectiveStatus(mangaId: Long, websiteStatus: Long): Int {
+        return entryStatusOverrides.value[mangaId] ?: websiteStatus.toInt()
+    }
+
     fun setActiveLibrary(context: Context, libraryId: Int) {
-        val valid = libraries.value.any { it.id == libraryId }
-        val target = if (valid) libraryId else 1
+        val targetLib = libraries.value.firstOrNull { it.id == libraryId }
+        val target = if (targetLib != null && (!targetLib.isSecret || unlockedSecretSession.value)) {
+            libraryId
+        } else {
+            1
+        }
         activeLibrary.value = target
+        bumpMembershipVersion()
+        // Never persist a secret library as startup activeLibrary
+        val persisted = if (targetLib?.isSecret == true) 1 else target
         context.applicationContext
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putInt(KEY_ACTIVE_LIBRARY, target)
+            .putInt(KEY_ACTIVE_LIBRARY, persisted)
             .apply()
     }
 
@@ -3183,11 +3381,12 @@ internal object FilteredLibraryStore {
             val maxExisting = libraries.value.maxOfOrNull { it.id } ?: 2
             val newId = maxOf(prefs.getInt(KEY_NEXT_LIBRARY_ID, maxExisting + 1), maxExisting + 1)
             val cleaned = rawName.trim().take(MAX_NAME_LENGTH).ifEmpty { "Library $newId" }
-            val updated = libraries.value + LibraryViewModel.CustomLibrary(newId, cleaned)
+            val updated = libraries.value + LibraryViewModel.CustomLibrary(newId, cleaned, false)
             libraries.value = updated
             customLibraryEntries.value = customLibraryEntries.value + (newId to emptySet())
             saveLibrariesList(prefs, updated)
             prefs.edit().putInt(KEY_NEXT_LIBRARY_ID, newId + 1).apply()
+            bumpMembershipVersion()
             return newId
         }
     }
@@ -3221,7 +3420,80 @@ internal object FilteredLibraryStore {
                 .apply()
             if (activeLibrary.value == libraryId) {
                 setActiveLibrary(context, 1)
+            } else {
+                bumpMembershipVersion()
             }
+        }
+    }
+
+    fun setLibrarySecret(context: Context, libraryId: Int, secret: Boolean) {
+        if (libraryId == 1) return
+        synchronized(this) {
+            ensureLoaded(context)
+            val updated = libraries.value.map {
+                if (it.id == libraryId) it.copy(isSecret = secret) else it
+            }
+            libraries.value = updated
+            if (secret) {
+                // Keep secret session unlocked right after marking secret so user can finish organizing
+                unlockedSecretSession.value = true
+            }
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            saveLibrariesList(prefs, updated)
+            bumpMembershipVersion()
+        }
+    }
+
+    fun setSecretPin(context: Context, pin: String?) {
+        synchronized(this) {
+            ensureLoaded(context)
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val cleaned = pin?.trim().orEmpty()
+            if (cleaned.isEmpty()) {
+                secretPinHash.value = null
+                prefs.edit().remove(KEY_SECRET_PIN_HASH).apply()
+            } else {
+                val hashed = sha256Hex(cleaned)
+                secretPinHash.value = hashed
+                prefs.edit().putString(KEY_SECRET_PIN_HASH, hashed).apply()
+            }
+        }
+    }
+
+    fun verifySecretPin(pin: String): Boolean {
+        val stored = secretPinHash.value
+        if (stored.isNullOrBlank()) return true
+        return sha256Hex(pin.trim()) == stored
+    }
+
+    fun unlockSecretLibraries(context: Context, switchToFirstSecret: Boolean = true) {
+        synchronized(this) {
+            ensureLoaded(context)
+            unlockedSecretSession.value = true
+            if (switchToFirstSecret) {
+                val firstSecret = libraries.value.firstOrNull { it.isSecret }
+                if (firstSecret != null) {
+                    activeLibrary.value = firstSecret.id
+                }
+            }
+            bumpMembershipVersion()
+        }
+    }
+
+    fun lockSecretLibraries(context: Context) {
+        synchronized(this) {
+            ensureLoaded(context)
+            unlockedSecretSession.value = false
+            val currentLib = libraries.value.firstOrNull { it.id == activeLibrary.value }
+            if (currentLib?.isSecret == true) {
+                activeLibrary.value = 1
+                context.applicationContext
+                    .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putInt(KEY_ACTIVE_LIBRARY, 1)
+                    .apply()
+            }
+            bumpMembershipVersion()
         }
     }
 
@@ -3267,6 +3539,7 @@ internal object FilteredLibraryStore {
             }
             customLibraryEntries.value = entriesMap
             editor.apply()
+            bumpMembershipVersion()
         }
     }
 
@@ -3299,6 +3572,35 @@ internal object FilteredLibraryStore {
                 .putStringSet(KEY_ENTRY_RANKS, serialized)
                 .apply()
         }
+    }
+
+    fun setEntryStatusOverrides(context: Context, ids: Set<Long>, status: Int?) {
+        if (ids.isEmpty()) return
+        synchronized(this) {
+            ensureLoaded(context)
+            val updated = entryStatusOverrides.value.toMutableMap()
+            if (status == null) {
+                ids.forEach { updated.remove(it) }
+            } else {
+                ids.forEach { updated[it] = status }
+            }
+            entryStatusOverrides.value = updated
+            val serialized = updated.entries.mapTo(HashSet()) { "${it.key}:${it.value}" }
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putStringSet(KEY_ENTRY_STATUS_OVERRIDES, serialized)
+                .apply()
+        }
+    }
+
+    fun setStatusFilter(context: Context, status: Int?) {
+        statusFilter.value = status
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_STATUS_FILTER, status ?: -1)
+            .apply()
     }
 
     fun setSortByRank(context: Context, enabled: Boolean) {
@@ -3345,53 +3647,69 @@ internal object FilteredLibraryStore {
 
     fun exportBackupJson(
         context: Context,
-        mangaKeyById: Map<Long, String>,
-        categoryNameById: Map<Long, String>,
+        mangas: List<Manga>,
+        categories: List<Category>,
     ): String {
         synchronized(this) {
             ensureLoaded(context)
+            val keyByMangaId = mangas.associate { it.id to "${it.source}|${it.url}" }
+            val nameByCategoryId = categories
+                .filterNot { it.isSystemCategory }
+                .associate { it.id to it.name }
+
             val root = org.json.JSONObject()
-            root.put("activeLibrary", activeLibrary.value)
-            root.put("sortByRank", sortByRank.value)
-            root.put("rankedOnly", rankedOnly.value)
+            root.put("version", 2)
 
             val libsArr = org.json.JSONArray()
             libraries.value.forEach { lib ->
-                libsArr.put(org.json.JSONObject().put("id", lib.id).put("name", lib.name))
+                libsArr.put(
+                    org.json.JSONObject()
+                        .put("id", lib.id)
+                        .put("name", lib.name)
+                        .put("isSecret", if (lib.id == 1) false else lib.isSecret),
+                )
             }
             root.put("libraries", libsArr)
 
             val excludedArr = org.json.JSONArray()
-            excludedFromDefaultIds.value.forEach { id ->
-                mangaKeyById[id]?.let { excludedArr.put(it) }
-            }
+            excludedFromDefaultIds.value.mapNotNull { keyByMangaId[it] }.forEach { excludedArr.put(it) }
             root.put("excludedDefaultKeys", excludedArr)
 
-            val customEntriesObj = org.json.JSONObject()
+            val entriesObj = org.json.JSONObject()
             customLibraryEntries.value.forEach { (libId, ids) ->
                 val arr = org.json.JSONArray()
-                ids.forEach { id -> mangaKeyById[id]?.let { arr.put(it) } }
-                customEntriesObj.put(libId.toString(), arr)
+                ids.mapNotNull { keyByMangaId[it] }.forEach { arr.put(it) }
+                entriesObj.put(libId.toString(), arr)
             }
-            root.put("customLibraryEntryKeys", customEntriesObj)
+            root.put("customEntries", entriesObj)
 
-            val libCatsObj = org.json.JSONObject()
+            val catsObj = org.json.JSONObject()
             libraryCategoryIds.value.forEach { (libId, catIds) ->
                 val arr = org.json.JSONArray()
-                catIds.forEach { catId -> categoryNameById[catId]?.let { arr.put(it) } }
-                libCatsObj.put(libId.toString(), arr)
+                catIds.mapNotNull { nameByCategoryId[it] }.forEach { arr.put(it) }
+                catsObj.put(libId.toString(), arr)
             }
-            root.put("libraryCategoryNames", libCatsObj)
+            root.put("libraryCategoryNames", catsObj)
 
             crossLibraryCategoryId.value?.let { crossId ->
-                categoryNameById[crossId]?.let { root.put("crossLibraryCategoryName", it) }
+                nameByCategoryId[crossId]?.let { root.put("crossLibraryCategoryName", it) }
             }
 
             val ranksObj = org.json.JSONObject()
-            entryRanks.value.forEach { (id, rank) ->
-                mangaKeyById[id]?.let { ranksObj.put(it, rank) }
+            entryRanks.value.forEach { (mangaId, rank) ->
+                keyByMangaId[mangaId]?.let { key -> ranksObj.put(key, rank) }
             }
-            root.put("entryRankKeys", ranksObj)
+            root.put("entryRanks", ranksObj)
+
+            val statusObj = org.json.JSONObject()
+            entryStatusOverrides.value.forEach { (mangaId, status) ->
+                keyByMangaId[mangaId]?.let { key -> statusObj.put(key, status) }
+            }
+            root.put("entryStatusOverrides", statusObj)
+
+            root.put("sortByRank", sortByRank.value)
+            root.put("rankedOnly", rankedOnly.value)
+            secretPinHash.value?.let { root.put("secretPinHash", it) }
 
             return root.toString()
         }
@@ -3399,122 +3717,144 @@ internal object FilteredLibraryStore {
 
     fun importBackupJson(
         context: Context,
-        json: String,
-        mangaIdByKey: Map<String, Long>,
-        categoryIdByName: Map<String, Long>,
+        rawJson: String,
+        mangas: List<Manga>,
+        categories: List<Category>,
     ) {
         synchronized(this) {
             ensureLoaded(context)
-            val root = runCatching { org.json.JSONObject(json) }.getOrNull() ?: return
+            val root = runCatching { org.json.JSONObject(rawJson) }.getOrNull() ?: return
+            val mangaIdByKey = mangas.associate { "${it.source}|${it.url}" to it.id }
+            val categoryIdByName = categories
+                .filterNot { it.isSystemCategory }
+                .associate { it.name to it.id }
+
             val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val editor = prefs.edit()
 
-            val restoredLibs = root.optJSONArray("libraries")?.let { arr ->
+            val loadedLibs = root.optJSONArray("libraries")?.let { arr ->
                 buildList {
                     for (i in 0 until arr.length()) {
-                        val obj = arr.optJSONObject(i) ?: continue
-                        val id = obj.optInt("id", -1)
-                        val name = obj.optString("name").trim()
-                        if (id >= 1 && name.isNotEmpty()) {
-                            add(LibraryViewModel.CustomLibrary(id, name.take(MAX_NAME_LENGTH)))
-                        }
+                        val obj = arr.getJSONObject(i)
+                        val id = obj.getInt("id")
+                        add(
+                            LibraryViewModel.CustomLibrary(
+                                id = id,
+                                name = obj.getString("name"),
+                                isSecret = if (id == 1) false else obj.optBoolean("isSecret", false),
+                            ),
+                        )
                     }
                 }
-            }?.takeIf { it.isNotEmpty() } ?: libraries.value
+            }?.takeIf { it.isNotEmpty() }
 
-            val ensuredLibs = if (restoredLibs.any { it.id == 1 }) {
-                restoredLibs
-            } else {
-                listOf(LibraryViewModel.CustomLibrary(1, "Library 1")) + restoredLibs
+            if (loadedLibs != null) {
+                libraries.value = loadedLibs
+                saveLibrariesList(prefs, loadedLibs)
+                val maxId = loadedLibs.maxOfOrNull { it.id } ?: 2
+                editor.putInt(KEY_NEXT_LIBRARY_ID, maxId + 1)
             }
 
-            // Clear old custom library keys that no longer exist
-            val oldIds = libraries.value.mapTo(HashSet()) { it.id }
-            val newIds = ensuredLibs.mapTo(HashSet()) { it.id }
-            (oldIds - newIds).forEach { removedId ->
-                editor.remove("$KEY_CUSTOM_ENTRIES_PREFIX$removedId")
-                editor.remove("$KEY_LIBRARY_CATS_PREFIX$removedId")
-            }
-
-            libraries.value = ensuredLibs
-            saveLibrariesList(prefs, ensuredLibs)
-            val nextId = (ensuredLibs.maxOfOrNull { it.id } ?: 2) + 1
-            editor.putInt(KEY_NEXT_LIBRARY_ID, nextId)
-
-            val savedActive = root.optInt("activeLibrary", 1)
-            val validActive = if (savedActive in newIds) savedActive else 1
-            activeLibrary.value = validActive
-            editor.putInt(KEY_ACTIVE_LIBRARY, validActive)
-
-            val restoredSortByRank = root.optBoolean("sortByRank", true)
-            sortByRank.value = restoredSortByRank
-            editor.putBoolean(KEY_SORT_BY_RANK, restoredSortByRank)
-
-            val restoredRankedOnly = root.optBoolean("rankedOnly", false)
-            rankedOnly.value = restoredRankedOnly
-            editor.putBoolean(KEY_RANKED_ONLY, restoredRankedOnly)
-
-            val excluded = HashSet<Long>()
             root.optJSONArray("excludedDefaultKeys")?.let { arr ->
+                val excluded = HashSet<Long>()
                 for (i in 0 until arr.length()) {
                     mangaIdByKey[arr.optString(i)]?.let { excluded.add(it) }
                 }
+                excludedFromDefaultIds.value = excluded
+                editor.putStringSet(KEY_EXCLUDED_DEFAULT_IDS, excluded.mapTo(HashSet()) { it.toString() })
             }
-            excludedFromDefaultIds.value = excluded
-            editor.putStringSet(KEY_EXCLUDED_DEFAULT_IDS, excluded.mapTo(HashSet()) { it.toString() })
 
-            val entriesMap = HashMap<Int, Set<Long>>()
-            val customEntriesObj = root.optJSONObject("customLibraryEntryKeys")
-            for (lib in ensuredLibs) {
-                if (lib.id == 1) continue
-                val set = HashSet<Long>()
-                customEntriesObj?.optJSONArray(lib.id.toString())?.let { arr ->
+            root.optJSONObject("customEntries")?.let { entriesObj ->
+                val newMap = HashMap<Int, Set<Long>>()
+                val keys = entriesObj.keys()
+                while (keys.hasNext()) {
+                    val keyStr = keys.next()
+                    val libId = keyStr.toIntOrNull() ?: continue
+                    if (libId == 1) continue
+                    val arr = entriesObj.optJSONArray(keyStr) ?: continue
+                    val idSet = HashSet<Long>()
                     for (i in 0 until arr.length()) {
-                        mangaIdByKey[arr.optString(i)]?.let { set.add(it) }
+                        mangaIdByKey[arr.optString(i)]?.let { idSet.add(it) }
                     }
+                    newMap[libId] = idSet
+                    editor.putStringSet("$KEY_CUSTOM_ENTRIES_PREFIX$libId", idSet.mapTo(HashSet()) { it.toString() })
                 }
-                entriesMap[lib.id] = set
-                editor.putStringSet("$KEY_CUSTOM_ENTRIES_PREFIX${lib.id}", set.mapTo(HashSet()) { it.toString() })
+                customLibraryEntries.value = newMap
             }
-            customLibraryEntries.value = entriesMap
 
-            val catsMap = HashMap<Int, Set<Long>>()
-            val libCatsObj = root.optJSONObject("libraryCategoryNames")
-            for (lib in ensuredLibs) {
-                val key = "$KEY_LIBRARY_CATS_PREFIX${lib.id}"
-                val arr = libCatsObj?.optJSONArray(lib.id.toString())
-                if (arr != null) {
-                    val set = HashSet<Long>()
+            root.optJSONObject("libraryCategoryNames")?.let { catsObj ->
+                val newCats = HashMap<Int, Set<Long>>()
+                val keys = catsObj.keys()
+                while (keys.hasNext()) {
+                    val keyStr = keys.next()
+                    val libId = keyStr.toIntOrNull() ?: continue
+                    val arr = catsObj.optJSONArray(keyStr) ?: continue
+                    val catIds = HashSet<Long>()
                     for (i in 0 until arr.length()) {
-                        categoryIdByName[arr.optString(i)]?.let { set.add(it) }
+                        categoryIdByName[arr.optString(i)]?.let { catIds.add(it) }
                     }
-                    catsMap[lib.id] = set
-                    editor.putStringSet(key, set.mapTo(HashSet()) { it.toString() })
-                } else {
-                    editor.remove(key)
+                    newCats[libId] = catIds
+                    editor.putStringSet("$KEY_LIBRARY_CATS_PREFIX$libId", catIds.mapTo(HashSet()) { it.toString() })
                 }
+                libraryCategoryIds.value = newCats
             }
-            libraryCategoryIds.value = catsMap
 
             val crossCatName = root.optString("crossLibraryCategoryName", "").takeIf { it.isNotEmpty() }
-            val crossCatId = crossCatName?.let { categoryIdByName[it] }
-            crossLibraryCategoryId.value = crossCatId
-            editor.putLong(KEY_CROSS_LIB_CATEGORY, crossCatId ?: -1L)
+            val crossId = crossCatName?.let { categoryIdByName[it] }
+            crossLibraryCategoryId.value = crossId
+            editor.putLong(KEY_CROSS_LIB_CATEGORY, crossId ?: -1L)
 
-            val restoredRanks = HashMap<Long, Int>()
-            root.optJSONObject("entryRankKeys")?.let { ranksObj ->
+            root.optJSONObject("entryRanks")?.let { ranksObj ->
+                val ranksMap = HashMap<Long, Int>()
                 val keys = ranksObj.keys()
                 while (keys.hasNext()) {
-                    val key = keys.next()
-                    val mangaId = mangaIdByKey[key] ?: continue
-                    val rank = ranksObj.optInt(key, -1)
-                    if (rank >= 0) restoredRanks[mangaId] = rank
+                    val keyStr = keys.next()
+                    val mangaId = mangaIdByKey[keyStr] ?: continue
+                    ranksMap[mangaId] = ranksObj.optInt(keyStr, 0).coerceAtLeast(0)
                 }
+                entryRanks.value = ranksMap
+                editor.putStringSet(
+                    KEY_ENTRY_RANKS,
+                    ranksMap.entries.mapTo(HashSet()) { "${it.key}:${it.value}" },
+                )
             }
-            entryRanks.value = restoredRanks
-            editor.putStringSet(KEY_ENTRY_RANKS, restoredRanks.entries.mapTo(HashSet()) { "${it.key}:${it.value}" })
 
+            root.optJSONObject("entryStatusOverrides")?.let { statusObj ->
+                val statusMap = HashMap<Long, Int>()
+                val keys = statusObj.keys()
+                while (keys.hasNext()) {
+                    val keyStr = keys.next()
+                    val mangaId = mangaIdByKey[keyStr] ?: continue
+                    statusMap[mangaId] = statusObj.optInt(keyStr, SManga.UNKNOWN)
+                }
+                entryStatusOverrides.value = statusMap
+                editor.putStringSet(
+                    KEY_ENTRY_STATUS_OVERRIDES,
+                    statusMap.entries.mapTo(HashSet()) { "${it.key}:${it.value}" },
+                )
+            }
+
+            if (root.has("sortByRank")) {
+                val s = root.optBoolean("sortByRank", true)
+                sortByRank.value = s
+                editor.putBoolean(KEY_SORT_BY_RANK, s)
+            }
+            if (root.has("rankedOnly")) {
+                val r = root.optBoolean("rankedOnly", false)
+                rankedOnly.value = r
+                editor.putBoolean(KEY_RANKED_ONLY, r)
+            }
+            if (root.has("secretPinHash")) {
+                val hash = root.optString("secretPinHash", "").takeIf { it.isNotBlank() }
+                secretPinHash.value = hash
+                if (hash != null) editor.putString(KEY_SECRET_PIN_HASH, hash) else editor.remove(KEY_SECRET_PIN_HASH)
+            }
+
+            unlockedSecretSession.value = false
+            activeLibrary.value = 1
+            editor.putInt(KEY_ACTIVE_LIBRARY, 1)
             editor.apply()
+            bumpMembershipVersion()
         }
     }
 }

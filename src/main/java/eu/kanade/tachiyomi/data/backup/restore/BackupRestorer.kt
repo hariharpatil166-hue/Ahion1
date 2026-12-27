@@ -30,6 +30,7 @@ import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.category.interactor.GetCategories
 import tachiyomi.domain.manga.interactor.GetLibraryManga
+import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.source.repository.StubSourceRepository
 import tachiyomi.domain.source.service.SourceManager
@@ -56,10 +57,10 @@ class BackupRestorer(
     private val mangaRestorer: MangaRestorer,
     private val backupDecoder: BackupDecoder,
     private val getLibraryManga: GetLibraryManga,
-    private val getCategories: GetCategories,
-    private val mangaRepository: MangaRepository,
     private val sourceManager: SourceManager,
     private val stubSourceRepository: StubSourceRepository,
+    private val getCategories: GetCategories,
+    private val mangaRepository: MangaRepository,
 ) {
 
     @AssistedFactory
@@ -140,6 +141,16 @@ class BackupRestorer(
             restoreAmount += 1
         }
 
+        var filteredLibBackupJson: String? = null
+        val standardAppPreferences = backup.backupPreferences.filter { pref ->
+            if (pref.key == FilteredLibraryStore.BACKUP_PREF_KEY) {
+                filteredLibBackupJson = (pref.value as? StringPreferenceValue)?.value
+                false
+            } else {
+                true
+            }
+        }
+
         coroutineScope {
             // Categories MUST be restored before preferences because preference restoration
             // maps backup category IDs → current DB category IDs by name.  Running both
@@ -151,35 +162,38 @@ class BackupRestorer(
             }
             categoriesJob?.join()
 
-            val multiLibraryJson = (
-                backup.backupPreferences
-                    .firstOrNull { it.key == FilteredLibraryStore.BACKUP_PREF_KEY }
-                    ?.value as? StringPreferenceValue
-                )?.value
-            val standardAppPreferences = backup.backupPreferences
-                .filterNot { it.key == FilteredLibraryStore.BACKUP_PREF_KEY }
-
             if (options.appSettings) {
                 restoreAppPreferences(standardAppPreferences, backup.backupCategories.takeIf { options.categories })
             }
             if (options.sourceSettings) {
                 restoreSourcePreferences(backup.backupSourcePreferences)
             }
-            val mangaJob = if (options.libraryEntries) {
+            if (options.libraryEntries) {
                 restoreManga(uri, if (options.categories) backup.backupCategories else emptyList(), options)
-            } else {
-                null
             }
             if (options.extensionStores) {
                 restoreExtensionStores(backup.backupExtensionStores)
             }
 
-            mangaJob?.join()
-            if (multiLibraryJson != null && (options.libraryEntries || options.appSettings)) {
-                restoreMultiLibraryState(multiLibraryJson)
-            }
-
             // TODO: optionally trigger online library + tracker update
+        }
+
+        val jsonToImport = filteredLibBackupJson
+        if (!jsonToImport.isNullOrBlank() && (options.libraryEntries || options.appSettings)) {
+            runCatching {
+                val allFavorites = mutableListOf<Manga>()
+                var afterId = 0L
+                while (true) {
+                    val page = mangaRepository.getFavoritesAfter(afterId, 500L)
+                    if (page.isEmpty()) break
+                    afterId = page.last().id
+                    allFavorites.addAll(page)
+                }
+                val allCategories = getCategories.await()
+                FilteredLibraryStore.importBackupJson(context, jsonToImport, allFavorites, allCategories)
+            }.onFailure { e ->
+                logcat(LogPriority.ERROR, e) { "Failed to restore custom libraries backup" }
+            }
         }
     }
 
@@ -300,28 +314,6 @@ class BackupRestorer(
                     isSync,
                 )
             }
-    }
-
-    private suspend fun restoreMultiLibraryState(multiLibraryJson: String) {
-        try {
-            val mangaIdByKey = HashMap<String, Long>()
-            var afterId = 0L
-            while (true) {
-                val page = mangaRepository.getFavoritesAfter(afterId, 500L)
-                if (page.isEmpty()) break
-                afterId = page.last().id
-                page.forEach { mangaIdByKey["${it.source}|${it.url}"] = it.id }
-            }
-            val categoryIdByName = getCategories.await().associate { it.name to it.id }
-            FilteredLibraryStore.importBackupJson(
-                context = context,
-                json = multiLibraryJson,
-                mangaIdByKey = mangaIdByKey,
-                categoryIdByName = categoryIdByName,
-            )
-        } catch (e: Exception) {
-            logcat(LogPriority.ERROR, e) { "Failed to restore multi-library configuration" }
-        }
     }
 
     private fun writeErrorLog(): File {
