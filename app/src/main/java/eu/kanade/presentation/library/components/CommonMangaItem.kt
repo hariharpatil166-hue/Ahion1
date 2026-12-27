@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -427,5 +428,39 @@ private fun ContinueReadingButton(
                 modifier = Modifier.size(iconSize),
             )
         }
+    }
+}
+
+
+@Composable
+fun RankBadge(
+    rank: Int,
+    modifier: Modifier = Modifier,
+) {
+    val bgColor = when (rank) {
+        1 -> Color(0xE6F59E0B) // Gold
+        2 -> Color(0xE6CBD5E1) // Silver
+        3 -> Color(0xE6D97706) // Bronze
+        else -> Color(0xD90F172A) // Obsidian Glass
+    }
+    val textColor = when (rank) {
+        1, 2 -> Color(0xFF0B0C10)
+        else -> Color.White
+    }
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(bgColor)
+            .padding(horizontal = 5.dp, vertical = 1.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = "#$rank",
+            color = textColor,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.ExtraBold,
+            lineHeight = 12.sp,
+            maxLines = 1,
+        )
     }
 }

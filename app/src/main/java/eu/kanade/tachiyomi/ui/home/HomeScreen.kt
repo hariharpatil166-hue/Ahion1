@@ -12,6 +12,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -19,7 +20,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,6 +31,7 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -35,13 +39,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -58,6 +67,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -70,12 +80,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEach
 import cafe.adriel.voyager.navigator.LocalNavigator
@@ -87,6 +102,7 @@ import eu.kanade.presentation.util.isTabletUi
 import eu.kanade.tachiyomi.ui.browse.BrowseTab
 import eu.kanade.tachiyomi.ui.download.DownloadQueueScreen
 import eu.kanade.tachiyomi.ui.history.HistoryTab
+import eu.kanade.tachiyomi.ui.library.FilteredLibraryStore
 import eu.kanade.tachiyomi.ui.library.LibraryTab
 import eu.kanade.tachiyomi.ui.library.NovelsTab
 import eu.kanade.tachiyomi.ui.manga.MangaScreen
@@ -100,6 +116,9 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import mihon.app.di.appGraph
+import mihon.icons.materialsymbols.MaterialSymbols
+import mihon.icons.materialsymbols.rounded.Close
+import kotlin.math.roundToInt
 import soup.compose.material.motion.animation.materialFadeThroughIn
 import soup.compose.material.motion.animation.materialFadeThroughOut
 import tachiyomi.i18n.MR
@@ -107,15 +126,16 @@ import tachiyomi.presentation.core.i18n.pluralStringResource
 import tachiyomi.presentation.core.util.collectAsState
 
 enum class NavBarPlacement(val label: String, val subtitle: String) {
-    BOTTOM_DOCKED("Bottom (Docked)", "Standard bar anchored at the bottom"),
+    FLOATING_BUBBLE("Floating Bubble (Scorecard)", "Draggable glass pill; tap to expand, long-press for Secret Library"),
     BOTTOM_FLOATING("Bottom (Floating)", "Floating pill hovering above the bottom"),
+    BOTTOM_DOCKED("Bottom (Docked)", "Standard bar anchored at the bottom"),
     TOP_DOCKED("Top (Docked)", "Docked navigation bar at the top of the screen"),
     TOP_FLOATING("Top (Floating)", "Floating pill at the top of the screen"),
 }
 
 private data class NavBarConfig(
-    val placement: NavBarPlacement = NavBarPlacement.BOTTOM_DOCKED,
-    val showLabels: Boolean = true,
+    val placement: NavBarPlacement = NavBarPlacement.FLOATING_BUBBLE,
+    val showLabels: Boolean = false,
 )
 
 private object HomeNavBarStore {
@@ -135,8 +155,8 @@ private object HomeNavBarStore {
             val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val savedPlacement = prefs.getString(KEY_PLACEMENT, null)
                 ?.let { name -> NavBarPlacement.entries.firstOrNull { it.name == name } }
-                ?: NavBarPlacement.BOTTOM_DOCKED
-            val showLabels = prefs.getBoolean(KEY_SHOW_LABELS, true)
+                ?: NavBarPlacement.FLOATING_BUBBLE
+            val showLabels = prefs.getBoolean(KEY_SHOW_LABELS, false)
             config.value = NavBarConfig(
                 placement = savedPlacement,
                 showLabels = showLabels,
@@ -209,9 +229,17 @@ object HomeScreen : Screen() {
         val hideMangaUi by basePreferences.hideMangaUi.collectAsState()
         val tabs = if (isJoined || hideMangaUi) JOINED_TABS else TABS
 
-        remember(context) { HomeNavBarStore.ensureLoaded(context) }
+        remember(context) {
+            HomeNavBarStore.ensureLoaded(context)
+            FilteredLibraryStore.ensureLoaded(context)
+        }
         val navConfig by HomeNavBarStore.config.collectAsState()
+        val libraries by FilteredLibraryStore.libraries.collectAsState()
+        val unlockedSecret by FilteredLibraryStore.unlockedSecretSession.collectAsState()
+        val secretPinHash by FilteredLibraryStore.secretPinHash.collectAsState()
+        val hasSecretLibrary = libraries.any { it.isSecret }
         var showNavStyleDialog by remember { mutableStateOf(false) }
+        var showSecretPinDialog by remember { mutableStateOf(false) }
 
         TabNavigator(
             tab = NovelsTab,
@@ -270,7 +298,48 @@ object HomeScreen : Screen() {
                         }
                     }
 
+                    val onLongPressSecretOrStyle: () -> Unit = {
+                        when {
+                            unlockedSecret && hasSecretLibrary -> {
+                                FilteredLibraryStore.lockSecretLibraries(context)
+                            }
+                            hasSecretLibrary -> {
+                                if (!secretPinHash.isNullOrBlank()) {
+                                    showSecretPinDialog = true
+                                } else {
+                                    FilteredLibraryStore.unlockSecretLibraries(context, switchToFirstSecret = true)
+                                    tabNavigator.current = if (isJoined || hideMangaUi) NovelsTab else LibraryTab
+                                }
+                            }
+                            else -> {
+                                showNavStyleDialog = true
+                            }
+                        }
+                    }
+
                     when (navConfig.placement) {
+                        NavBarPlacement.FLOATING_BUBBLE -> {
+                            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                                tabContent()
+                                AnimatedVisibility(
+                                    visible = showNav,
+                                    enter = fadeIn(),
+                                    exit = fadeOut(),
+                                    modifier = Modifier.fillMaxSize(),
+                                ) {
+                                    FloatingScorecardNav(
+                                        tabs = tabs,
+                                        showLabels = navConfig.showLabels,
+                                        maxWidth = maxWidth,
+                                        maxHeight = maxHeight,
+                                        secretUnlocked = unlockedSecret && hasSecretLibrary,
+                                        onLongPressBubble = onLongPressSecretOrStyle,
+                                        onOpenStyleDialog = { showNavStyleDialog = true },
+                                    )
+                                }
+                            }
+                        }
+
                         NavBarPlacement.BOTTOM_DOCKED -> {
                             Column(modifier = Modifier.fillMaxSize()) {
                                 Box(
@@ -408,6 +477,70 @@ object HomeScreen : Screen() {
                 )
             }
 
+            if (showSecretPinDialog) {
+                var pinInput by remember { mutableStateOf("") }
+                var pinError by remember { mutableStateOf(false) }
+
+                AlertDialog(
+                    onDismissRequest = { showSecretPinDialog = false },
+                    title = { Text("Secret Library") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = pinInput,
+                                onValueChange = { input ->
+                                    if (input.length <= 4 && input.all { it.isDigit() }) {
+                                        pinInput = input
+                                        pinError = false
+                                    }
+                                },
+                                singleLine = true,
+                                visualTransformation = PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                                placeholder = { Text("Enter 4-digit PIN") },
+                                isError = pinError,
+                                supportingText = {
+                                    if (pinError) Text("Incorrect PIN") else Text("Unlock hidden library")
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(
+                            enabled = pinInput.length == 4,
+                            onClick = {
+                                if (FilteredLibraryStore.verifySecretPin(pinInput)) {
+                                    FilteredLibraryStore.unlockSecretLibraries(context, switchToFirstSecret = true)
+                                    showSecretPinDialog = false
+                                    tabNavigator.current = if (isJoined || hideMangaUi) NovelsTab else LibraryTab
+                                } else {
+                                    pinError = true
+                                    pinInput = ""
+                                }
+                            },
+                        ) {
+                            Text("Unlock")
+                        }
+                    },
+                    dismissButton = {
+                        Row {
+                            TextButton(
+                                onClick = {
+                                    showSecretPinDialog = false
+                                    showNavStyleDialog = true
+                                },
+                            ) {
+                                Text("Nav Style")
+                            }
+                            TextButton(onClick = { showSecretPinDialog = false }) {
+                                Text("Cancel")
+                            }
+                        }
+                    },
+                )
+            }
+
             val goToNovelsTab = { tabNavigator.current = NovelsTab }
 
             BackHandler(enabled = tabNavigator.current != NovelsTab, onBack = goToNovelsTab)
@@ -497,6 +630,177 @@ object HomeScreen : Screen() {
         }
     }
 
+    @OptIn(ExperimentalFoundationApi::class)
+    @Composable
+    private fun FloatingScorecardNav(
+        tabs: List<eu.kanade.presentation.util.Tab>,
+        showLabels: Boolean,
+        maxWidth: androidx.compose.ui.unit.Dp,
+        maxHeight: androidx.compose.ui.unit.Dp,
+        secretUnlocked: Boolean,
+        onLongPressBubble: () -> Unit,
+        onOpenStyleDialog: () -> Unit,
+    ) {
+        val tabNavigator = LocalTabNavigator.current
+        val haptic = LocalHapticFeedback.current
+        val density = LocalDensity.current
+
+        var expanded by remember { mutableStateOf(false) }
+
+        val maxWidthPx = with(density) { maxWidth.toPx() }
+        val maxHeightPx = with(density) { maxHeight.toPx() }
+        val bubbleSizePx = with(density) { 58.dp.toPx() }
+        val marginPx = with(density) { 16.dp.toPx() }
+
+        var offsetX by remember(maxWidthPx) {
+            mutableFloatStateOf((maxWidthPx - bubbleSizePx - marginPx).coerceAtLeast(marginPx))
+        }
+        var offsetY by remember(maxHeightPx) {
+            mutableFloatStateOf((maxHeightPx * 0.78f).coerceIn(marginPx * 3f, (maxHeightPx - bubbleSizePx - marginPx * 4f).coerceAtLeast(marginPx * 3f)))
+        }
+
+        Box(modifier = Modifier.fillMaxSize()) {
+            if (expanded) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable(
+                            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                            indication = null,
+                            onClick = { expanded = false },
+                        ),
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(30.dp),
+                    color = Color(0xEB12151E),
+                    shadowElevation = 14.dp,
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (secretUnlocked) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+                        } else {
+                            Color.White.copy(alpha = 0.22f)
+                        },
+                    ),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 14.dp)
+                        .fillMaxWidth()
+                        .animateContentSize(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        tabs.fastForEach { tab ->
+                            CustomNavBarItem(
+                                tab = tab,
+                                showLabel = showLabels,
+                                onLongPress = onOpenStyleDialog,
+                                isDarkGlass = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.10f))
+                                .combinedClickable(
+                                    onClick = { expanded = false },
+                                    onLongClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        expanded = false
+                                        onLongPressBubble()
+                                    },
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = MaterialSymbols.Rounded.Close,
+                                contentDescription = "Collapse",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            } else {
+                val activeTab = tabs.firstOrNull { it::class == tabNavigator.current::class } ?: tabs.first()
+                Surface(
+                    shape = RoundedCornerShape(28.dp),
+                    color = Color(0xE812151E),
+                    shadowElevation = 12.dp,
+                    border = BorderStroke(
+                        width = 1.2.dp,
+                        color = if (secretUnlocked) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            Color.White.copy(alpha = 0.26f)
+                        },
+                    ),
+                    modifier = Modifier
+                        .offset { IntOffset(offsetX.roundToInt(), offsetY.roundToInt()) }
+                        .pointerInput(maxWidthPx, maxHeightPx) {
+                            detectDragGestures(
+                                onDragEnd = {
+                                    val mid = (maxWidthPx - bubbleSizePx) / 2f
+                                    offsetX = if (offsetX < mid) {
+                                        marginPx
+                                    } else {
+                                        (maxWidthPx - bubbleSizePx - marginPx).coerceAtLeast(marginPx)
+                                    }
+                                },
+                            ) { change, dragAmount ->
+                                change.consume()
+                                offsetX = (offsetX + dragAmount.x).coerceIn(
+                                    marginPx,
+                                    (maxWidthPx - bubbleSizePx - marginPx).coerceAtLeast(marginPx),
+                                )
+                                offsetY = (offsetY + dragAmount.y).coerceIn(
+                                    marginPx * 3f,
+                                    (maxHeightPx - bubbleSizePx - marginPx * 4f).coerceAtLeast(marginPx * 3f),
+                                )
+                            }
+                        }
+                        .clip(RoundedCornerShape(28.dp))
+                        .combinedClickable(
+                            onClick = { expanded = true },
+                            onLongClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onLongPressBubble()
+                            },
+                        ),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            painter = activeTab.options.icon!!,
+                            contentDescription = activeTab.options.title,
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        if (secretUnlocked) {
+                            Icon(
+                                imageVector = Icons.Outlined.LockOpen,
+                                contentDescription = "Secret unlocked",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     @Composable
     private fun FloatingNavigationPill(
         tabs: List<eu.kanade.presentation.util.Tab>,
@@ -536,6 +840,7 @@ object HomeScreen : Screen() {
         showLabel: Boolean,
         onLongPress: () -> Unit,
         modifier: Modifier = Modifier,
+        isDarkGlass: Boolean = false,
     ) {
         val tabNavigator = LocalTabNavigator.current
         val navigator = LocalNavigator.currentOrThrow
@@ -544,20 +849,22 @@ object HomeScreen : Screen() {
         val selected = tabNavigator.current::class == tab::class
         val badge = tabBadge(tab)
 
-        val indicatorColor = if (selected) {
-            MaterialTheme.colorScheme.secondaryContainer
-        } else {
-            Color.Transparent
+        val indicatorColor = when {
+            !selected -> Color.Transparent
+            isDarkGlass -> MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+            else -> MaterialTheme.colorScheme.secondaryContainer
         }
-        val iconTint = if (selected) {
-            MaterialTheme.colorScheme.onSecondaryContainer
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
+        val iconTint = when {
+            isDarkGlass && selected -> Color.White
+            isDarkGlass -> Color.White.copy(alpha = 0.68f)
+            selected -> MaterialTheme.colorScheme.onSecondaryContainer
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
         }
-        val labelColor = if (selected) {
-            MaterialTheme.colorScheme.onSurface
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
+        val labelColor = when {
+            isDarkGlass && selected -> Color.White
+            isDarkGlass -> Color.White.copy(alpha = 0.68f)
+            selected -> MaterialTheme.colorScheme.onSurface
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
         }
 
         Column(

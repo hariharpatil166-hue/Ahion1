@@ -3,7 +3,10 @@ package eu.kanade.presentation.library.components
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import eu.kanade.tachiyomi.ui.library.FilteredLibraryStore
 import eu.kanade.tachiyomi.ui.library.LibraryItem
 import tachiyomi.domain.library.model.LibraryManga
 import tachiyomi.domain.manga.model.MangaCover
@@ -23,6 +26,7 @@ internal fun LibraryCompactGrid(
     isLoadingMore: Boolean = false,
     onRetryLoadMore: (() -> Unit)? = null,
 ) {
+    val entryRanks by FilteredLibraryStore.entryRanks.collectAsState()
     LazyLibraryGrid(
         modifier = Modifier.fillMaxSize(),
         columns = columns,
@@ -52,6 +56,9 @@ internal fun LibraryCompactGrid(
                     UnreadBadge(count = libraryItem.badges.unreadCount)
                 },
                 coverBadgeEnd = {
+                    entryRanks[manga.id]?.let { rank ->
+                        RankBadge(rank = rank)
+                    }
                     LanguageBadge(
                         isLocal = libraryItem.badges.isLocal,
                         sourceLanguage = libraryItem.badges.sourceLanguage,

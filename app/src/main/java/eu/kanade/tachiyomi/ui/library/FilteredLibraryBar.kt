@@ -115,6 +115,10 @@ internal fun FilteredLibraryDrawer(
     onSetSecretPin: (String?) -> Unit = {},
     onUnlockSecretWithPin: (String) -> Boolean = { true },
     onLockSecretLibraries: () -> Unit = {},
+    cinematicHubEnabled: Boolean = true,
+    genreBlendEnabled: Boolean = true,
+    onToggleCinematicHub: () -> Unit = {},
+    onToggleGenreBlend: () -> Unit = {},
     onToggleSortByRank: () -> Unit,
     onToggleRankedOnly: () -> Unit,
     onOpenNavBarStyle: () -> Unit = {},
@@ -404,6 +408,65 @@ internal fun FilteredLibraryDrawer(
 
                     Spacer(Modifier.height(8.dp))
                     HorizontalDivider()
+                    Spacer(Modifier.height(4.dp))
+
+                    Text(
+                        text = "Cinematic Experience",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp),
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onToggleCinematicHub() }
+                            .padding(horizontal = 24.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = "Cinematic Media Hub",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Text(
+                                text = "Obsidian spotlight & library swimlanes",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = cinematicHubEnabled,
+                            onCheckedChange = { onToggleCinematicHub() },
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onToggleGenreBlend() }
+                            .padding(horizontal = 24.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = "Genre-Blended Backdrops",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Text(
+                                text = "Ambient genre colors in Details & Reader",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = genreBlendEnabled,
+                            onCheckedChange = { onToggleGenreBlend() },
+                        )
+                    }
+
                     Spacer(Modifier.height(4.dp))
 
                     NavigationDrawerItem(

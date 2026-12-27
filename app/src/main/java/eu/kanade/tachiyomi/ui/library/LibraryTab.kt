@@ -35,6 +35,7 @@ import eu.kanade.presentation.library.DeleteLibraryMangaDialog
 import eu.kanade.presentation.library.LibrarySettingsDialog
 import eu.kanade.presentation.library.MarkReadConfirmationDialog
 import eu.kanade.presentation.library.UpdateSelectedDialog
+import eu.kanade.presentation.library.components.CinematicLibraryHub
 import eu.kanade.presentation.library.components.LibraryContent
 import eu.kanade.presentation.library.components.LibraryPaging
 import eu.kanade.presentation.library.components.LibraryToolbar
@@ -51,6 +52,7 @@ import eu.kanade.tachiyomi.ui.library.duplicate.DuplicateDetectionScreen
 import eu.kanade.tachiyomi.ui.main.MainActivity
 import eu.kanade.tachiyomi.ui.manga.MangaScreen
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
+import eu.kanade.tachiyomi.ui.theme.CinematicUiStore
 import eu.kanade.tachiyomi.util.system.copyToClipboard
 import eu.kanade.tachiyomi.util.system.workManager
 import kotlinx.coroutines.channels.Channel
@@ -121,6 +123,9 @@ data object LibraryTab : Tab {
 
         val snackbarHostState = remember { SnackbarHostState() }
         val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+        remember(context) { CinematicUiStore.ensureLoaded(context) }
+        val cinematicHubEnabled by CinematicUiStore.cinematicHubEnabled.collectAsState()
+        val genreBlendEnabled by CinematicUiStore.genreBlendEnabled.collectAsState()
 
         val onClickRefresh: suspend (Category?) -> Boolean = { category ->
             val targetCustomLib = if (state.crossLibraryCategoryId == null) state.activeLibrary else null
@@ -167,6 +172,10 @@ data object LibraryTab : Tab {
             onSetSecretPin = viewModel::setSecretPin,
             onUnlockSecretWithPin = viewModel::unlockSecretLibrariesWithPin,
             onLockSecretLibraries = viewModel::lockSecretLibraries,
+            cinematicHubEnabled = cinematicHubEnabled,
+            genreBlendEnabled = genreBlendEnabled,
+            onToggleCinematicHub = { CinematicUiStore.setCinematicHubEnabled(context, !cinematicHubEnabled) },
+            onToggleGenreBlend = { CinematicUiStore.setGenreBlendEnabled(context, !genreBlendEnabled) },
             onToggleSortByRank = viewModel::toggleSortByRank,
             onToggleRankedOnly = viewModel::toggleRankedOnly,
             onOpenNavBarStyle = HomeScreen::openNavBarStyleDialog,
@@ -298,6 +307,44 @@ data object LibraryTab : Tab {
                                 onClick = { handler.openUri(GETTING_STARTED_URL) },
                             ),
                         ),
+                    )
+                }
+                cinematicHubEnabled &&
+                    !state.selectionMode &&
+                    state.searchQuery.isNullOrEmpty() &&
+                    !state.hasActiveFilters &&
+                    state.crossLibraryCategoryId == null &&
+                    state.statusFilter == null &&
+                    !state.rankedOnly &&
+                    state.hubLibraryManga.isNotEmpty() -> {
+                    CinematicLibraryHub(
+                        allLibraryManga = state.hubLibraryManga,
+                        libraries = state.visibleLibraries,
+                        activeLibraryId = state.activeLibrary,
+                        entryRanks = state.entryRanks,
+                        genreBlendEnabled = genreBlendEnabled,
+                        contentPadding = contentPadding,
+                        onClickManga = { navigator.push(MangaScreen(it)) },
+                        onContinueReading = { libManga ->
+                            scope.launch {
+                                val chapter = viewModel.getNextUnreadChapter(libManga.manga)
+                                if (chapter != null) {
+                                    context.startActivity(
+                                        ReaderActivity.newIntent(context, chapter.mangaId, chapter.id),
+                                    )
+                                } else {
+                                    navigator.push(MangaScreen(libManga.id))
+                                }
+                            }
+                        },
+                        onSeeAllLibrary = { libId ->
+                            viewModel.switchLibrary(libId)
+                            CinematicUiStore.setCinematicHubEnabled(context, false)
+                        },
+                        onSwitchToGrid = {
+                            CinematicUiStore.setCinematicHubEnabled(context, false)
+                        },
+                        onRefresh = { onClickRefresh(null) },
                     )
                 }
                 else -> {

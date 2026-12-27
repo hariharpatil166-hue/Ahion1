@@ -33,6 +33,8 @@ import eu.kanade.domain.chapter.model.toSChapter
 import eu.kanade.presentation.util.chapterTitleOrNumber
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
+import eu.kanade.tachiyomi.ui.theme.CinematicUiStore
+import eu.kanade.tachiyomi.ui.theme.GenreColorPalette
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.model.ViewerChapters
@@ -2305,6 +2307,7 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
     }
 
     override fun setChapters(chapters: ViewerChapters) {
+        applyBackgroundColor()
         if (NovelChapterLoadError.isHandled(
                 chapters.currChapter,
                 shown = shownLoadError.takeIf { shownErrorView?.parent === contentContainer },
@@ -2849,9 +2852,19 @@ class NovelViewer(val activity: ReaderActivity) : NovelReaderViewer {
         }
     }
 
-    private fun applyBackgroundColor() {
+    internal fun applyBackgroundColor() {
+        CinematicUiStore.ensureLoaded(activity)
         val (finalBgColor, _) = getThemeColors(preferences.novelTheme.get())
-        scrollView.setBackgroundColor(finalBgColor)
+        val genres = activity.viewModel.manga?.genre
+        if (CinematicUiStore.genreBlendEnabled.value && !genres.isNullOrEmpty()) {
+            scrollView.background = GenreColorPalette.createAndroidBackgroundDrawable(
+                genres = genres,
+                baseColorArgb = finalBgColor,
+                blendAlpha = 0.20f,
+            )
+        } else {
+            scrollView.setBackgroundColor(finalBgColor)
+        }
     }
 
     private fun getThemeColors(theme: String): Pair<Int, Int> =

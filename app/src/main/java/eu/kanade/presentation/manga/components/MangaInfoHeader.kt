@@ -38,6 +38,8 @@ import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -59,6 +61,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -76,6 +79,9 @@ import com.mikepenz.markdown.utils.getUnescapedTextInNode
 import eu.kanade.presentation.components.DropdownMenu
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.source.model.SManga
+import eu.kanade.tachiyomi.ui.library.FilteredLibraryStore
+import eu.kanade.tachiyomi.ui.theme.CinematicUiStore
+import eu.kanade.tachiyomi.ui.theme.GenreColorPalette
 import eu.kanade.tachiyomi.util.system.copyToClipboard
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.daysUntil
@@ -125,14 +131,44 @@ fun MangaInfoBox(
     doSearch: (query: String, global: Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Box(modifier = modifier) {
-        // Backdrop
+    val context = LocalContext.current
+    LaunchedEffect(Unit) {
+        FilteredLibraryStore.ensureLoaded(context)
+        CinematicUiStore.ensureLoaded(context)
+    }
+    val entryRanks by FilteredLibraryStore.entryRanks.collectAsState()
+    val genreBlendEnabled by CinematicUiStore.genreBlendEnabled.collectAsState()
+    val mangaRank = entryRanks[manga.id]
+    val screenBg = MaterialTheme.colorScheme.background
+    val genreBackdropBrush = remember(manga.genre, screenBg, genreBlendEnabled) {
+        if (genreBlendEnabled) {
+            GenreColorPalette.composeBackdropBrush(
+                genres = manga.genre,
+                baseColor = screenBg,
+                blendAlpha = 0.34f,
+            )
+        } else {
+            null
+        }
+    }
+
+    Box(modifier = modifier.clipToBounds()) {
+        // Genre-blended ambient wash
+        if (genreBackdropBrush != null) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(genreBackdropBrush),
+            )
+        }
+
+        // Blurred cover backdrop
         val backdropGradientColors = listOf(
             Color.Transparent,
-            MaterialTheme.colorScheme.background,
+            screenBg,
         )
         AsyncImage(
-            model = ImageRequest.Builder(LocalContext.current)
+            model = ImageRequest.Builder(context)
                 .data(manga)
                 .crossfade(true)
                 .build(),
@@ -146,9 +182,25 @@ fun MangaInfoBox(
                         brush = Brush.verticalGradient(colors = backdropGradientColors),
                     )
                 }
-                .blur(4.dp)
-                .alpha(0.2f),
+                .blur(6.dp)
+                .alpha(0.24f),
         )
+
+        // Faint display-font rank watermark layered behind banner content
+        if (mangaRank != null) {
+            val formattedRank = "#${mangaRank.toString().padStart(2, '0')}"
+            Text(
+                text = formattedRank,
+                fontSize = 104.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = (-4).sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.11f),
+                maxLines = 1,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = appBarPadding, end = 12.dp),
+            )
+        }
 
         // Manga & source info
         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {

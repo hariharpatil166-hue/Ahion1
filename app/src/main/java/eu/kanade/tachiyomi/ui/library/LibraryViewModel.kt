@@ -302,6 +302,19 @@ class LibraryViewModel(
             }
             .launchIn(viewModelScope)
 
+        getLibraryManga.subscribe()
+            .map { all ->
+                when (type) {
+                    LibraryType.All -> all
+                    LibraryType.Manga -> all.filter { !it.manga.isNovel }
+                    LibraryType.Novel -> all.filter { it.manga.isNovel }
+                }
+            }
+            .onEach { typedManga ->
+                state.update { it.copy(hubLibraryManga = typedManga) }
+            }
+            .launchIn(viewModelScope)
+
         state.update { state ->
             state.copy(activeCategoryIndex = libraryPreferences.lastUsedCategory.get())
         }
@@ -3029,6 +3042,7 @@ class LibraryViewModel(
         val unlockedSecretSession: Boolean = false,
         val hasSecretPin: Boolean = false,
         val allTypeCategories: List<Category> = emptyList(),
+        val hubLibraryManga: List<LibraryManga> = emptyList(),
         val isLoading: Boolean = true,
         val isQueryRunning: Boolean = false,
         val toolbarQuery: String? = null, // What's shown in the search box
