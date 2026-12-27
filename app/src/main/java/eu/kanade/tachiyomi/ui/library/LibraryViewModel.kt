@@ -2014,8 +2014,10 @@ class LibraryViewModel(
         val mangaList = state.value.selectedManga
         if (mangaList.isEmpty()) return
         val libraries = state.value.libraries
-        val perManga = mangaList.map { manga -> FilteredLibraryStore.getLibraryIdsForEntry(manga.id) }
-        val preselected = libraries.toCommonCheckboxState({ it.id }, perManga)
+        val perManga = mangaList.map { manga ->
+            FilteredLibraryStore.getLibraryIdsForEntry(manga.id).mapTo(HashSet()) { it.toLong() }
+        }
+        val preselected = libraries.toCommonCheckboxState({ it.id.toLong() }, perManga)
         state.update { it.copy(dialog = Dialog.ChangeLibrary(mangaList, preselected)) }
     }
 
