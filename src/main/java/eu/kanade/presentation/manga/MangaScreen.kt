@@ -2,6 +2,7 @@ package eu.kanade.presentation.manga
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -78,6 +79,8 @@ import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.ui.library.FilteredLibraryStore
 import eu.kanade.tachiyomi.ui.library.statusLabel
 import eu.kanade.tachiyomi.ui.manga.MangaViewModel
+import eu.kanade.tachiyomi.ui.theme.CinematicUiStore
+import eu.kanade.tachiyomi.ui.theme.GenreColorPalette
 import eu.kanade.tachiyomi.util.chapter.getNextUnread
 import eu.kanade.tachiyomi.util.system.copyToClipboard
 import eu.kanade.tachiyomi.util.system.toast
@@ -475,13 +478,29 @@ private fun MangaScreenSmallImpl(
             indicatorPadding = PaddingValues(top = topPadding),
         ) {
             val layoutDirection = LocalLayoutDirection.current
+            LaunchedEffect(Unit) { CinematicUiStore.ensureLoaded(context) }
+            val genreBlendEnabled by CinematicUiStore.genreBlendEnabled.collectAsState()
+            val screenBg = MaterialTheme.colorScheme.background
+            val listBgModifier = if (genreBlendEnabled) {
+                Modifier
+                    .fillMaxHeight()
+                    .background(
+                        GenreColorPalette.composeBackdropBrush(
+                            genres = state.manga.genre,
+                            baseColor = screenBg,
+                            blendAlpha = 0.16f,
+                        ),
+                    )
+            } else {
+                Modifier.fillMaxHeight()
+            }
             VerticalFastScroller(
                 listState = chapterListState,
                 topContentPadding = topPadding,
                 endContentPadding = contentPadding.calculateEndPadding(layoutDirection),
             ) {
                 LazyColumn(
-                    modifier = Modifier.fillMaxHeight(),
+                    modifier = listBgModifier,
                     state = chapterListState,
                     contentPadding = PaddingValues(
                         start = contentPadding.calculateStartPadding(layoutDirection),
