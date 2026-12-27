@@ -77,7 +77,7 @@ class NeoQnSourceAdapter(
                 ReleaseStatus.Completed -> SManga.COMPLETED
                 ReleaseStatus.Paused -> SManga.ON_HIATUS
                 ReleaseStatus.Dropped -> SManga.CANCELLED
-                null -> SManga.UNKNOWN
+                ReleaseStatus.Stubbed, null -> SManga.UNKNOWN
             }
             initialized = true
         }
