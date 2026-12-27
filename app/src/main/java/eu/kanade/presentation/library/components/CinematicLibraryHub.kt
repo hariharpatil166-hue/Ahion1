@@ -391,7 +391,8 @@ private fun HeroSpotlightCard(
                             Text(
                                 text = "${item.unreadCount} unread chapters",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.65f),
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF7DD3FC),
                             )
                         }
                     }
@@ -524,7 +525,7 @@ private fun CinematicSwimlane(
                         if (libManga.unreadCount > 0L) {
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
-                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f),
+                                color = Color(0xFF38BDF8),
                                 modifier = Modifier
                                     .align(Alignment.TopStart)
                                     .padding(5.dp),
@@ -532,8 +533,8 @@ private fun CinematicSwimlane(
                                 Text(
                                     text = libManga.unreadCount.toString(),
                                     style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color(0xFF07131E),
                                     modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
                                 )
                             }

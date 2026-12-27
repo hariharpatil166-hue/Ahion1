@@ -5,6 +5,8 @@ import androidx.activity.compose.ReportDrawnWhen
 import androidx.compose.animation.graphics.res.animatedVectorResource
 import androidx.compose.animation.graphics.res.rememberAnimatedVectorPainter
 import androidx.compose.animation.graphics.vector.AnimatedImageVector
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.SnackbarHost
@@ -52,6 +54,8 @@ import eu.kanade.tachiyomi.ui.library.duplicate.DuplicateDetectionScreen
 import eu.kanade.tachiyomi.ui.main.MainActivity
 import eu.kanade.tachiyomi.ui.manga.MangaScreen
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
+import eu.kanade.tachiyomi.ui.theme.AmbientEffectStore
+import eu.kanade.tachiyomi.ui.theme.AmbientEffectsOverlay
 import eu.kanade.tachiyomi.ui.theme.CinematicUiStore
 import eu.kanade.tachiyomi.util.system.copyToClipboard
 import eu.kanade.tachiyomi.util.system.workManager
@@ -123,9 +127,24 @@ data object LibraryTab : Tab {
 
         val snackbarHostState = remember { SnackbarHostState() }
         val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
-        remember(context) { CinematicUiStore.ensureLoaded(context) }
+        remember(context) {
+            CinematicUiStore.ensureLoaded(context)
+            AmbientEffectStore.ensureLoaded(context)
+        }
         val cinematicHubEnabled by CinematicUiStore.cinematicHubEnabled.collectAsState()
         val genreBlendEnabled by CinematicUiStore.genreBlendEnabled.collectAsState()
+        val libEffects by AmbientEffectStore.libraryEffects.collectAsState()
+        val catEffects by AmbientEffectStore.categoryEffects.collectAsState()
+        val effectIntensity by AmbientEffectStore.intensity.collectAsState()
+        val activeAmbientEffect = remember(state.activeLibrary, state.activeCategory, libEffects, catEffects) {
+            AmbientEffectStore.resolveEffect(
+                libraryId = state.activeLibrary,
+                categoryIds = listOfNotNull(state.activeCategory?.id),
+                mangaId = null,
+                libMap = libEffects,
+                catMap = catEffects,
+            )
+        }
 
         val onClickRefresh: suspend (Category?) -> Boolean = { category ->
             val targetCustomLib = if (state.crossLibraryCategoryId == null) state.activeLibrary else null
@@ -160,6 +179,8 @@ data object LibraryTab : Tab {
             hasSecretLibrary = state.hasSecretLibrary,
             unlockedSecretSession = state.unlockedSecretSession,
             hasSecretPin = state.hasSecretPin,
+            activeCategoryId = state.activeCategory?.id,
+            activeCategoryName = state.activeCategory?.let { if (it.isSystemCategory) "Default" else it.name },
             gesturesEnabled = !state.selectionMode && state.toolbarQuery == null,
             onSelectLibrary = viewModel::switchLibrary,
             onAddLibrary = { name -> viewModel.addLibrary(name) },
@@ -291,6 +312,7 @@ data object LibraryTab : Tab {
             },
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         ) { contentPadding ->
+            Box(modifier = Modifier.fillMaxSize()) {
             when {
                 state.isLoading -> {
                     LoadingScreen(Modifier.padding(contentPadding))
@@ -404,6 +426,12 @@ data object LibraryTab : Tab {
                         },
                     )
                 }
+            }
+            AmbientEffectsOverlay(
+                effect = activeAmbientEffect,
+                intensity = effectIntensity,
+                modifier = Modifier.fillMaxSize(),
+            )
             }
         }
 

@@ -24,8 +24,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import eu.kanade.tachiyomi.data.download.model.Download
@@ -111,6 +113,9 @@ fun MangaChapterListItem(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     var textHeight by remember { mutableIntStateOf(0) }
+                    val isDarkSurface = MaterialTheme.colorScheme.background.luminance() < 0.5f
+                    val unreadTitleColor = if (isDarkSurface) Color(0xFF7DD3FC) else Color(0xFF0284C7)
+                    val unreadDotColor = if (isDarkSurface) Color(0xFF38BDF8) else Color(0xFF0EA5E9)
                     if (!read) {
                         Icon(
                             imageVector = MaterialSymbols.RoundedFilled.Circle,
@@ -118,7 +123,7 @@ fun MangaChapterListItem(
                             modifier = Modifier
                                 .height(8.dp)
                                 .padding(end = 4.dp),
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = unreadDotColor,
                         )
                     }
                     if (bookmark) {
@@ -142,18 +147,24 @@ fun MangaChapterListItem(
                     Text(
                         text = title,
                         style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = if (read) FontWeight.Normal else FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         onTextLayout = { textHeight = it.size.height },
-                        color = LocalContentColor.current.copy(alpha = if (read) DISABLED_ALPHA else 1f),
+                        color = if (read) LocalContentColor.current.copy(alpha = DISABLED_ALPHA) else unreadTitleColor,
                     )
                 }
 
                 Row {
+                    val isDarkSub = MaterialTheme.colorScheme.background.luminance() < 0.5f
+                    val unreadSubColor = if (isDarkSub) Color(0xFF38BDF8).copy(alpha = 0.78f) else Color(0xFF0369A1).copy(alpha = 0.80f)
                     val subtitleStyle = MaterialTheme.typography.bodySmall
                         .merge(
-                            color = LocalContentColor.current
-                                .copy(alpha = if (read) DISABLED_ALPHA else SECONDARY_ALPHA),
+                            color = if (read) {
+                                LocalContentColor.current.copy(alpha = DISABLED_ALPHA)
+                            } else {
+                                unreadSubColor
+                            },
                         )
                     ProvideTextStyle(value = subtitleStyle) {
                         if (date != null) {

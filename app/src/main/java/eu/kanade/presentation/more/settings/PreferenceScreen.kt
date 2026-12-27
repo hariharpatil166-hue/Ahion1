@@ -1,14 +1,23 @@
 package eu.kanade.presentation.more.settings
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEachIndexed
 import eu.kanade.presentation.more.settings.screen.SearchableSettings
@@ -41,44 +50,76 @@ fun PreferenceScreen(
         }
     }
 
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val screenBg = if (isDark) Color(0xFF0B0C10) else Color(0xFFF3F5F9)
+    val cardBg = if (isDark) Color(0xFF141823) else MaterialTheme.colorScheme.surface
+    val cardBorder = if (isDark) Color.White.copy(alpha = 0.08f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+    val dividerColor = if (isDark) Color.White.copy(alpha = 0.06f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+
     ScrollbarLazyColumn(
-        modifier = modifier,
+        modifier = modifier.background(screenBg),
         state = state,
-        contentPadding = contentPadding,
+        contentPadding = PaddingValues(
+            top = contentPadding.calculateTopPadding() + 6.dp,
+            bottom = contentPadding.calculateBottomPadding() + 24.dp,
+        ),
     ) {
         items.fastForEachIndexed { i, preference ->
             when (preference) {
-                // Create Preference Group
                 is Preference.PreferenceGroup -> {
                     if (!preference.visible) return@fastForEachIndexed
 
                     item {
-                        Column {
-                            PreferenceGroupHeader(
-                                title = preference.title,
-                                highlighted = preference.title == highlightKey,
-                            )
-                        }
-                    }
-                    items(preference.preferenceItems) { item ->
-                        PreferenceItem(
-                            item = item,
-                            highlightKey = highlightKey,
+                        PreferenceGroupHeader(
+                            title = preference.title,
+                            highlighted = preference.title == highlightKey,
                         )
                     }
                     item {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = cardBg,
+                            border = BorderStroke(1.dp, cardBorder),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp),
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                preference.preferenceItems.forEachIndexed { idx, item ->
+                                    PreferenceItem(
+                                        item = item,
+                                        highlightKey = highlightKey,
+                                    )
+                                    if (idx < preference.preferenceItems.lastIndex) {
+                                        HorizontalDivider(
+                                            color = dividerColor,
+                                            thickness = 0.5.dp,
+                                            modifier = Modifier.padding(horizontal = 16.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         if (i < items.lastIndex) {
-                            Spacer(modifier = Modifier.height(12.dp))
+                            Spacer(modifier = Modifier.height(10.dp))
                         }
                     }
                 }
 
-                // Create Preference Item
                 is Preference.PreferenceItem<*, *> -> item {
-                    PreferenceItem(
-                        item = preference,
-                        highlightKey = highlightKey,
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = cardBg,
+                        border = BorderStroke(1.dp, cardBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 4.dp),
+                    ) {
+                        PreferenceItem(
+                            item = preference,
+                            highlightKey = highlightKey,
+                        )
+                    }
                 }
             }
         }
@@ -86,15 +127,21 @@ fun PreferenceScreen(
 }
 
 private fun List<Preference>.findHighlightedIndex(highlightKey: String): Int {
-    return flatMap {
-        if (it is Preference.PreferenceGroup) {
-            buildList<String?> {
-                add(it.title) // Header
-                addAll(it.preferenceItems.map { groupItem -> groupItem.title })
-                add(null) // Spacer
+    var cursor = 0
+    for (pref in this) {
+        when (pref) {
+            is Preference.PreferenceGroup -> {
+                if (!pref.visible) continue
+                if (pref.title == highlightKey) return cursor
+                cursor += 1
+                if (pref.preferenceItems.any { it.title == highlightKey }) return cursor
+                cursor += 1
             }
-        } else {
-            listOf(it.title)
+            is Preference.PreferenceItem<*, *> -> {
+                if (pref.title == highlightKey) return cursor
+                cursor += 1
+            }
         }
-    }.indexOfFirst { it == highlightKey }
+    }
+    return -1
 }

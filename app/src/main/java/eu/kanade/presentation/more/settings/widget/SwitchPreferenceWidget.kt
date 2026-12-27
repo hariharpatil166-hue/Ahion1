@@ -3,9 +3,13 @@ package eu.kanade.presentation.more.settings.widget
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Surface
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.tooling.preview.PreviewLightDark
 import eu.kanade.presentation.theme.TachiyomiPreviewTheme
@@ -27,9 +31,16 @@ fun SwitchPreferenceWidget(
         subtitle = subtitle,
         icon = icon,
         widget = {
+            val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+            val checkedTrack = if (isDark) Color(0xFF38BDF8) else MaterialTheme.colorScheme.primary
             Switch(
                 checked = checked,
                 onCheckedChange = null,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = Color.White,
+                    checkedTrackColor = checkedTrack,
+                    uncheckedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
+                ),
                 modifier = Modifier.padding(start = TrailingWidgetBuffer),
             )
         },

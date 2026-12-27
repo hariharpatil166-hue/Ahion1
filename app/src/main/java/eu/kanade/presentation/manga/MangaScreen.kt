@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -79,6 +80,10 @@ import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.ui.library.FilteredLibraryStore
 import eu.kanade.tachiyomi.ui.library.statusLabel
 import eu.kanade.tachiyomi.ui.manga.MangaViewModel
+import eu.kanade.tachiyomi.ui.theme.AmbientEffectPickerDialog
+import eu.kanade.tachiyomi.ui.theme.AmbientEffectStore
+import eu.kanade.tachiyomi.ui.theme.AmbientEffectType
+import eu.kanade.tachiyomi.ui.theme.AmbientEffectsOverlay
 import eu.kanade.tachiyomi.ui.theme.CinematicUiStore
 import eu.kanade.tachiyomi.ui.theme.GenreColorPalette
 import eu.kanade.tachiyomi.util.chapter.getNextUnread
@@ -470,17 +475,38 @@ private fun MangaScreenSmallImpl(
     ) { contentPadding ->
         val topPadding = contentPadding.calculateTopPadding()
 
-        PullRefresh(
-            refreshing = state.isRefreshingData,
-            onRefresh = onRefresh,
-            onForceRefresh = onForceRefresh,
-            enabled = !isAnySelected,
-            indicatorPadding = PaddingValues(top = topPadding),
-        ) {
-            val layoutDirection = LocalLayoutDirection.current
-            LaunchedEffect(Unit) { CinematicUiStore.ensureLoaded(context) }
-            val genreBlendEnabled by CinematicUiStore.genreBlendEnabled.collectAsState()
-            val screenBg = MaterialTheme.colorScheme.background
+        LaunchedEffect(Unit) {
+            CinematicUiStore.ensureLoaded(context)
+            FilteredLibraryStore.ensureLoaded(context)
+            AmbientEffectStore.ensureLoaded(context)
+        }
+        val activeLibId by FilteredLibraryStore.activeLibrary.collectAsState()
+        val libEffects by AmbientEffectStore.libraryEffects.collectAsState()
+        val catEffects by AmbientEffectStore.categoryEffects.collectAsState()
+        val mangaEffects by AmbientEffectStore.mangaEffects.collectAsState()
+        val effectIntensity by AmbientEffectStore.intensity.collectAsState()
+        val resolvedEffect = remember(activeLibId, state.categories, state.manga.id, libEffects, catEffects, mangaEffects) {
+            AmbientEffectStore.resolveEffect(
+                libraryId = activeLibId,
+                categoryIds = state.categories.map { it.id },
+                mangaId = state.manga.id,
+                libMap = libEffects,
+                catMap = catEffects,
+                mangaMap = mangaEffects,
+            )
+        }
+
+        Box(modifier = Modifier.fillMaxSize()) {
+            PullRefresh(
+                refreshing = state.isRefreshingData,
+                onRefresh = onRefresh,
+                onForceRefresh = onForceRefresh,
+                enabled = !isAnySelected,
+                indicatorPadding = PaddingValues(top = topPadding),
+            ) {
+                val layoutDirection = LocalLayoutDirection.current
+                val genreBlendEnabled by CinematicUiStore.genreBlendEnabled.collectAsState()
+                val screenBg = MaterialTheme.colorScheme.background
             val listBgModifier = if (genreBlendEnabled) {
                 Modifier
                     .fillMaxHeight()
@@ -512,13 +538,14 @@ private fun MangaScreenSmallImpl(
                         key = MangaScreenItem.INFO_BOX,
                         contentType = MangaScreenItem.INFO_BOX,
                     ) {
-                        LaunchedEffect(Unit) { FilteredLibraryStore.ensureLoaded(context) }
                         val statusOverrides by FilteredLibraryStore.entryStatusOverrides.collectAsState()
                         val manualStatus = statusOverrides[state.manga.id]
+                        val mangaEffectOverride = mangaEffects[state.manga.id]
                         val displayManga = remember(state.manga, manualStatus) {
                             if (manualStatus != null) state.manga.copy(status = manualStatus.toLong()) else state.manga
                         }
                         var showStatusDialog by remember { mutableStateOf(false) }
+                        var showEffectDialog by remember { mutableStateOf(false) }
 
                         Column {
                             MangaInfoBox(
@@ -534,7 +561,10 @@ private fun MangaScreenSmallImpl(
                             MangaManualStatusRow(
                                 websiteStatus = state.manga.status.toInt(),
                                 manualStatus = manualStatus,
-                                onClick = { showStatusDialog = true },
+                                activeEffect = resolvedEffect,
+                                isMangaEffectOverride = mangaEffectOverride != null,
+                                onStatusClick = { showStatusDialog = true },
+                                onEffectClick = { showEffectDialog = true },
                             )
                         }
 
@@ -547,6 +577,18 @@ private fun MangaScreenSmallImpl(
                                     FilteredLibraryStore.setEntryStatusOverrides(context, setOf(state.manga.id), chosen)
                                     showStatusDialog = false
                                 },
+                            )
+                        }
+                        if (showEffectDialog) {
+                            AmbientEffectPickerDialog(
+                                title = "Ambient Effect",
+                                subtitle = state.manga.title,
+                                selected = mangaEffectOverride,
+                                allowInherit = true,
+                                onSelect = { chosen ->
+                                    AmbientEffectStore.setMangaEffect(context, state.manga.id, chosen)
+                                },
+                                onDismiss = { showEffectDialog = false },
                             )
                         }
                     }
@@ -623,6 +665,12 @@ private fun MangaScreenSmallImpl(
                     )
                 }
             }
+            }
+            AmbientEffectsOverlay(
+                effect = resolvedEffect,
+                intensity = effectIntensity,
+                modifier = Modifier.fillMaxSize(),
+            )
         }
     }
 }
@@ -803,17 +851,39 @@ fun MangaScreenLargeImpl(
             )
         },
     ) { contentPadding ->
-        PullRefresh(
-            refreshing = state.isRefreshingData,
-            onRefresh = onRefresh,
-            onForceRefresh = onForceRefresh,
-            enabled = !isAnySelected,
-            indicatorPadding = PaddingValues(
-                start = insetPadding.calculateStartPadding(layoutDirection),
-                top = with(density) { topBarHeight.toDp() },
-                end = insetPadding.calculateEndPadding(layoutDirection),
-            ),
-        ) {
+        LaunchedEffect(Unit) {
+            CinematicUiStore.ensureLoaded(context)
+            FilteredLibraryStore.ensureLoaded(context)
+            AmbientEffectStore.ensureLoaded(context)
+        }
+        val activeLibId by FilteredLibraryStore.activeLibrary.collectAsState()
+        val libEffects by AmbientEffectStore.libraryEffects.collectAsState()
+        val catEffects by AmbientEffectStore.categoryEffects.collectAsState()
+        val mangaEffects by AmbientEffectStore.mangaEffects.collectAsState()
+        val effectIntensity by AmbientEffectStore.intensity.collectAsState()
+        val resolvedEffect = remember(activeLibId, state.categories, state.manga.id, libEffects, catEffects, mangaEffects) {
+            AmbientEffectStore.resolveEffect(
+                libraryId = activeLibId,
+                categoryIds = state.categories.map { it.id },
+                mangaId = state.manga.id,
+                libMap = libEffects,
+                catMap = catEffects,
+                mangaMap = mangaEffects,
+            )
+        }
+
+        Box(modifier = Modifier.fillMaxSize()) {
+            PullRefresh(
+                refreshing = state.isRefreshingData,
+                onRefresh = onRefresh,
+                onForceRefresh = onForceRefresh,
+                enabled = !isAnySelected,
+                indicatorPadding = PaddingValues(
+                    start = insetPadding.calculateStartPadding(layoutDirection),
+                    top = with(density) { topBarHeight.toDp() },
+                    end = insetPadding.calculateEndPadding(layoutDirection),
+                ),
+            ) {
             TwoPanelBox(
                 modifier = Modifier.padding(
                     start = contentPadding.calculateStartPadding(layoutDirection),
@@ -825,13 +895,14 @@ fun MangaScreenLargeImpl(
                             .verticalScroll(rememberScrollState())
                             .padding(bottom = contentPadding.calculateBottomPadding()),
                     ) {
-                        LaunchedEffect(Unit) { FilteredLibraryStore.ensureLoaded(context) }
                         val statusOverrides by FilteredLibraryStore.entryStatusOverrides.collectAsState()
                         val manualStatus = statusOverrides[state.manga.id]
+                        val mangaEffectOverride = mangaEffects[state.manga.id]
                         val displayManga = remember(state.manga, manualStatus) {
                             if (manualStatus != null) state.manga.copy(status = manualStatus.toLong()) else state.manga
                         }
                         var showStatusDialog by remember { mutableStateOf(false) }
+                        var showEffectDialog by remember { mutableStateOf(false) }
 
                         MangaInfoBox(
                             isTabletUi = true,
@@ -846,7 +917,10 @@ fun MangaScreenLargeImpl(
                         MangaManualStatusRow(
                             websiteStatus = state.manga.status.toInt(),
                             manualStatus = manualStatus,
-                            onClick = { showStatusDialog = true },
+                            activeEffect = resolvedEffect,
+                            isMangaEffectOverride = mangaEffectOverride != null,
+                            onStatusClick = { showStatusDialog = true },
+                            onEffectClick = { showEffectDialog = true },
                         )
                         if (showStatusDialog) {
                             MangaManualStatusDialog(
@@ -857,6 +931,18 @@ fun MangaScreenLargeImpl(
                                     FilteredLibraryStore.setEntryStatusOverrides(context, setOf(state.manga.id), chosen)
                                     showStatusDialog = false
                                 },
+                            )
+                        }
+                        if (showEffectDialog) {
+                            AmbientEffectPickerDialog(
+                                title = "Ambient Effect",
+                                subtitle = state.manga.title,
+                                selected = mangaEffectOverride,
+                                allowInherit = true,
+                                onSelect = { chosen ->
+                                    AmbientEffectStore.setMangaEffect(context, state.manga.id, chosen)
+                                },
+                                onDismiss = { showEffectDialog = false },
                             )
                         }
                         MangaActionRow(
@@ -935,6 +1021,12 @@ fun MangaScreenLargeImpl(
                         }
                     }
                 },
+            )
+            }
+            AmbientEffectsOverlay(
+                effect = resolvedEffect,
+                intensity = effectIntensity,
+                modifier = Modifier.fillMaxSize(),
             )
         }
     }
@@ -1175,25 +1267,42 @@ private fun onChapterItemClick(
 private fun MangaManualStatusRow(
     websiteStatus: Int,
     manualStatus: Int?,
-    onClick: () -> Unit,
+    activeEffect: AmbientEffectType = AmbientEffectType.NONE,
+    isMangaEffectOverride: Boolean = false,
+    onStatusClick: () -> Unit,
+    onEffectClick: () -> Unit = {},
 ) {
-    val label = if (manualStatus != null) {
+    val statusText = if (manualStatus != null) {
         "Status: ${statusLabel(manualStatus)} (Manual)"
     } else {
-        "Status: ${statusLabel(websiteStatus)} (Website)"
+        "Status: ${statusLabel(websiteStatus)}"
+    }
+    val effectText = when {
+        isMangaEffectOverride && activeEffect == AmbientEffectType.NONE -> "FX: Off"
+        activeEffect != AmbientEffectType.NONE -> "FX: ${activeEffect.label}"
+        else -> "FX: None"
     }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 2.dp),
-        horizontalArrangement = Arrangement.Start,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AssistChip(
-            onClick = onClick,
+            onClick = onStatusClick,
             label = {
                 Text(
-                    text = label,
+                    text = statusText,
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            },
+        )
+        AssistChip(
+            onClick = onEffectClick,
+            label = {
+                Text(
+                    text = effectText,
                     style = MaterialTheme.typography.labelMedium,
                 )
             },
