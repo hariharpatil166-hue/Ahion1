@@ -4,6 +4,7 @@ package eu.kanade.tachiyomi.ui.library
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,7 +27,10 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FilterList
+import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DrawerState
@@ -55,8 +59,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import eu.kanade.tachiyomi.source.model.SManga
 import kotlinx.coroutines.launch
 import tachiyomi.core.common.preference.CheckboxState
 import tachiyomi.domain.category.model.Category
@@ -93,6 +99,10 @@ internal fun FilteredLibraryDrawer(
     sortByRank: Boolean,
     rankedOnly: Boolean,
     rankedCount: Int,
+    statusFilter: Int? = null,
+    hasSecretLibrary: Boolean = false,
+    unlockedSecretSession: Boolean = false,
+    hasSecretPin: Boolean = false,
     gesturesEnabled: Boolean,
     onSelectLibrary: (Int) -> Unit,
     onAddLibrary: (String) -> Unit,
@@ -100,6 +110,11 @@ internal fun FilteredLibraryDrawer(
     onDeleteLibrary: (Int) -> Unit,
     onSetLibraryCategories: (Int, Set<Long>?) -> Unit,
     onSelectCrossLibraryCategory: (Long?) -> Unit,
+    onSelectStatusFilter: (Int?) -> Unit = {},
+    onSetLibrarySecret: (Int, Boolean) -> Unit = { _, _ -> },
+    onSetSecretPin: (String?) -> Unit = {},
+    onUnlockSecretWithPin: (String) -> Boolean = { true },
+    onLockSecretLibraries: () -> Unit = {},
     onToggleSortByRank: () -> Unit,
     onToggleRankedOnly: () -> Unit,
     onOpenNavBarStyle: () -> Unit = {},
@@ -111,6 +126,10 @@ internal fun FilteredLibraryDrawer(
     var editingCategoriesLibrary by remember { mutableStateOf<LibraryViewModel.CustomLibrary?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
     var showCrossCategoryDialog by remember { mutableStateOf(false) }
+    var showStatusFilterDialog by remember { mutableStateOf(false) }
+    var showUnlockSecretDialog by remember { mutableStateOf(false) }
+    var pendingSecretLibraryId by remember { mutableStateOf<Int?>(null) }
+    var showSetPinDialog by remember { mutableStateOf(false) }
 
     val activeLibObj = libraries.firstOrNull { it.id == activeLibrary }
     val activeCrossCatName = crossLibraryCategoryId?.let { id ->
@@ -130,7 +149,23 @@ internal fun FilteredLibraryDrawer(
                     Text(
                         text = "Libraries",
                         style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .combinedClickable(
+                                onClick = {},
+                                onLongClick = {
+                                    if (unlockedSecretSession) {
+                                        onLockSecretLibraries()
+                                    } else if (hasSecretLibrary) {
+                                        if (hasSecretPin) {
+                                            showUnlockSecretDialog = true
+                                        } else {
+                                            onUnlockSecretWithPin("")
+                                        }
+                                    }
+                                },
+                            )
+                            .padding(horizontal = 24.dp, vertical = 16.dp),
                     )
                     HorizontalDivider()
                     Spacer(Modifier.height(8.dp))
@@ -139,7 +174,7 @@ internal fun FilteredLibraryDrawer(
                         NavigationDrawerItem(
                             label = {
                                 Text(
-                                    text = lib.name,
+                                    text = if (lib.isSecret) "${lib.name} (Secret)" else lib.name,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -166,6 +201,23 @@ internal fun FilteredLibraryDrawer(
                                         )
                                     }
                                     if (lib.id != 1) {
+                                        IconButton(
+                                            onClick = {
+                                                if (lib.isSecret) {
+                                                    onSetLibrarySecret(lib.id, false)
+                                                } else if (!hasSecretPin) {
+                                                    pendingSecretLibraryId = lib.id
+                                                    showSetPinDialog = true
+                                                } else {
+                                                    onSetLibrarySecret(lib.id, true)
+                                                }
+                                            },
+                                        ) {
+                                            Icon(
+                                                imageVector = if (lib.isSecret) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
+                                                contentDescription = if (lib.isSecret) "Make Normal" else "Make Secret",
+                                            )
+                                        }
                                         IconButton(onClick = { deletingLibrary = lib }) {
                                             Icon(
                                                 imageVector = Icons.Outlined.Delete,
@@ -240,6 +292,55 @@ internal fun FilteredLibraryDrawer(
                         icon = { Icon(Icons.Outlined.FilterList, contentDescription = null) },
                         modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
                     )
+
+                    NavigationDrawerItem(
+                        label = {
+                            Column {
+                                Text(
+                                    text = "Filter by Status",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = statusFilter?.let { statusLabel(it) } ?: "All statuses",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (statusFilter != null) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                )
+                            }
+                        },
+                        selected = statusFilter != null,
+                        onClick = { showStatusFilterDialog = true },
+                        icon = { Icon(Icons.Outlined.Flag, contentDescription = null) },
+                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+                    )
+
+                    if (unlockedSecretSession && hasSecretLibrary) {
+                        Spacer(Modifier.height(4.dp))
+                        NavigationDrawerItem(
+                            label = { Text("Lock Secret Libraries") },
+                            selected = false,
+                            onClick = {
+                                onLockSecretLibraries()
+                                scope.launch { drawerState.close() }
+                            },
+                            icon = { Icon(Icons.Outlined.Lock, contentDescription = null) },
+                            modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+                        )
+                        NavigationDrawerItem(
+                            label = { Text(if (hasSecretPin) "Change Secret PIN" else "Set Secret PIN") },
+                            selected = false,
+                            onClick = {
+                                pendingSecretLibraryId = null
+                                showSetPinDialog = true
+                            },
+                            icon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
+                            modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+                        )
+                    }
 
                     Spacer(Modifier.height(12.dp))
                     HorizontalDivider()
@@ -581,6 +682,189 @@ internal fun FilteredLibraryDrawer(
             },
         )
     }
+
+    if (showStatusFilterDialog) {
+        val statusOptions: List<Pair<Int?, String>> = listOf(
+            null to "All statuses",
+            SManga.ONGOING to "Ongoing",
+            SManga.COMPLETED to "Completed",
+            SManga.ON_HIATUS to "On Hiatus",
+            SManga.CANCELLED to "Cancelled",
+            SManga.PUBLISHING_FINISHED to "Publishing Finished",
+            SManga.LICENSED to "Licensed",
+            SManga.UNKNOWN to "Unknown",
+        )
+        AlertDialog(
+            onDismissRequest = { showStatusFilterDialog = false },
+            title = { Text("Filter by Status") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    statusOptions.forEach { (code, label) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onSelectStatusFilter(code)
+                                    showStatusFilterDialog = false
+                                    scope.launch { drawerState.close() }
+                                }
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = statusFilter == code,
+                                onClick = {
+                                    onSelectStatusFilter(code)
+                                    showStatusFilterDialog = false
+                                    scope.launch { drawerState.close() }
+                                },
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showStatusFilterDialog = false }) {
+                    Text("Close")
+                }
+            },
+        )
+    }
+
+    if (showUnlockSecretDialog) {
+        var pinInput by remember { mutableStateOf("") }
+        var pinError by remember { mutableStateOf(false) }
+
+        AlertDialog(
+            onDismissRequest = { showUnlockSecretDialog = false },
+            title = { Text("Unlock Secret Library") },
+            text = {
+                OutlinedTextField(
+                    value = pinInput,
+                    onValueChange = { input ->
+                        if (input.length <= 4 && input.all { it.isDigit() }) {
+                            pinInput = input
+                            pinError = false
+                        }
+                    },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    placeholder = { Text("4-digit PIN") },
+                    isError = pinError,
+                    supportingText = {
+                        if (pinError) Text("Incorrect PIN") else Text("Enter your 4-digit PIN")
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = pinInput.length == 4,
+                    onClick = {
+                        if (onUnlockSecretWithPin(pinInput)) {
+                            showUnlockSecretDialog = false
+                            scope.launch { drawerState.close() }
+                        } else {
+                            pinError = true
+                            pinInput = ""
+                        }
+                    },
+                ) {
+                    Text("Unlock")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUnlockSecretDialog = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
+    if (showSetPinDialog) {
+        var pin1 by remember { mutableStateOf("") }
+        var pin2 by remember { mutableStateOf("") }
+        val mismatch = pin2.length == 4 && pin1 != pin2
+        val validPin = pin1.length == 4 && pin1 == pin2
+
+        AlertDialog(
+            onDismissRequest = {
+                showSetPinDialog = false
+                pendingSecretLibraryId = null
+            },
+            title = { Text(if (hasSecretPin) "Change Secret PIN" else "Set 4-Digit Secret PIN") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = pin1,
+                        onValueChange = { input ->
+                            if (input.length <= 4 && input.all { it.isDigit() }) pin1 = input
+                        },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        placeholder = { Text("Enter 4-digit PIN") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = pin2,
+                        onValueChange = { input ->
+                            if (input.length <= 4 && input.all { it.isDigit() }) pin2 = input
+                        },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        placeholder = { Text("Confirm 4-digit PIN") },
+                        isError = mismatch,
+                        supportingText = {
+                            if (mismatch) {
+                                Text("PINs do not match")
+                            } else {
+                                Text("Long-press the "Libraries" header to unlock after locking.")
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = validPin,
+                    onClick = {
+                        onSetSecretPin(pin1)
+                        pendingSecretLibraryId?.let { libId ->
+                            onSetLibrarySecret(libId, true)
+                        }
+                        pendingSecretLibraryId = null
+                        showSetPinDialog = false
+                    },
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        pendingSecretLibraryId = null
+                        showSetPinDialog = false
+                    },
+                ) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
 }
 
 @Composable
@@ -669,13 +953,17 @@ internal fun FilteredLibraryTopBar(
     selectedCount: Int,
     selectedCommonRank: Int?,
     hasAnySelectedRank: Boolean,
+    selectedCommonStatus: Int? = null,
+    hasAnySelectedStatus: Boolean = false,
     isSearching: Boolean,
     onOpenDrawer: () -> Unit,
     onSetLibraries: () -> Unit,
     onAssignRank: (Int?) -> Unit,
+    onSetStatus: (Int?) -> Unit = {},
     toolbar: @Composable () -> Unit,
 ) {
     var showRankDialog by remember { mutableStateOf(false) }
+    var showStatusDialog by remember { mutableStateOf(false) }
 
     Column {
         Box(modifier = Modifier.fillMaxWidth()) {
@@ -737,6 +1025,26 @@ internal fun FilteredLibraryTopBar(
                         }
                         Text(
                             text = rankLabel,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    TextButton(
+                        onClick = { showStatusDialog = true },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Flag,
+                            contentDescription = null,
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        val statusBtnLabel = if (selectedCommonStatus != null) {
+                            statusLabel(selectedCommonStatus)
+                        } else {
+                            "Status"
+                        }
+                        Text(
+                            text = statusBtnLabel,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -804,6 +1112,66 @@ internal fun FilteredLibraryTopBar(
                     TextButton(onClick = { showRankDialog = false }) {
                         Text("Cancel")
                     }
+                }
+            },
+        )
+    }
+
+    if (showStatusDialog) {
+        val statusOptions: List<Pair<Int?, String>> = listOf(
+            null to "Website (Automatic)",
+            SManga.ONGOING to "Ongoing",
+            SManga.COMPLETED to "Completed",
+            SManga.ON_HIATUS to "On Hiatus",
+            SManga.CANCELLED to "Cancelled",
+            SManga.PUBLISHING_FINISHED to "Publishing Finished",
+            SManga.LICENSED to "Licensed",
+            SManga.UNKNOWN to "Unknown",
+        )
+        AlertDialog(
+            onDismissRequest = { showStatusDialog = false },
+            title = {
+                Text(
+                    if (selectedCount == 1) "Set Status" else "Set Status ($selectedCount selected)",
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    statusOptions.forEach { (code, label) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onSetStatus(code)
+                                    showStatusDialog = false
+                                }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = (code == null && !hasAnySelectedStatus) || (code != null && selectedCommonStatus == code),
+                                onClick = {
+                                    onSetStatus(code)
+                                    showStatusDialog = false
+                                },
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showStatusDialog = false }) {
+                    Text("Cancel")
                 }
             },
         )

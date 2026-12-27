@@ -21,6 +21,8 @@ import eu.kanade.tachiyomi.data.backup.models.BackupManga
 import eu.kanade.tachiyomi.data.backup.models.BackupPreference
 import eu.kanade.tachiyomi.data.backup.models.BackupSource
 import eu.kanade.tachiyomi.data.backup.models.BackupSourcePreferences
+import eu.kanade.tachiyomi.data.backup.models.StringPreferenceValue
+import eu.kanade.tachiyomi.ui.library.FilteredLibraryStore
 import eu.kanade.tachiyomi.source.isNovelSource
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
@@ -33,6 +35,7 @@ import okio.sink
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.backup.service.BackupPreferences
+import tachiyomi.domain.category.interactor.GetCategories
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.source.service.SourceManager
@@ -57,6 +60,7 @@ class BackupCreator(
     private val extensionStoresBackupCreator: ExtensionStoresBackupCreator,
     private val sourcesBackupCreator: SourcesBackupCreator,
     private val backupFileValidator: BackupFileValidator,
+    private val getCategories: GetCategories,
 ) {
     @AssistedFactory
     fun interface Factory {
@@ -165,10 +169,40 @@ class BackupCreator(
         return sourcesBackupCreator(sourceIds)
     }
 
-    private fun backupAppPreferences(options: BackupOptions): List<BackupPreference> {
-        if (!options.appSettings) return emptyList()
+    private suspend fun loadAllFavorites(): List<Manga> {
+        val result = mutableListOf<Manga>()
+        var afterId = 0L
+        while (true) {
+            val page = mangaRepository.getFavoritesAfter(afterId, FAVORITES_PAGE_SIZE)
+            if (page.isEmpty()) break
+            afterId = page.last().id
+            result.addAll(page)
+        }
+        return result
+    }
 
-        return preferenceBackupCreator.createApp(includePrivatePreferences = options.privateSettings)
+    private suspend fun backupAppPreferences(options: BackupOptions): List<BackupPreference> {
+        val base = if (options.appSettings) {
+            preferenceBackupCreator.createApp(includePrivatePreferences = options.privateSettings)
+        } else {
+            emptyList()
+        }
+        if (!options.appSettings && !options.libraryEntries) return base
+
+        val filteredJson = runCatching {
+            val allFavorites = loadAllFavorites()
+            val allCategories = getCategories.await()
+            FilteredLibraryStore.exportBackupJson(context, allFavorites, allCategories)
+        }.getOrNull()
+
+        return if (!filteredJson.isNullOrBlank()) {
+            base + BackupPreference(
+                key = FilteredLibraryStore.BACKUP_PREF_KEY,
+                value = StringPreferenceValue(filteredJson),
+            )
+        } else {
+            base
+        }
     }
 
     private suspend fun backupExtensionStores(options: BackupOptions): List<BackupExtensionStore> {

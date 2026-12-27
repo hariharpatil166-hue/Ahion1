@@ -89,9 +89,6 @@ class SyncChaptersWithSource(
         val updatedChapters = mutableListOf<ChapterRemoteUpdate>()
         val sourceUrls = mutableSetOf<String>()
 
-        // Used to not set upload date of older chapters
-        // to a higher value than newer chapters
-        var maxSeenUploadDate: Instant? = null
 
         // Update metadata from source if necessary.
         val preparedChapters = if (source is HttpSource) {
@@ -118,15 +115,10 @@ class SyncChaptersWithSource(
             val dbChapter = dbChaptersByUrl[chapter.url]
 
             if (dbChapter == null) {
-                val toAddChapter = if (chapter.dateUpload == null) {
-                    chapter.copy(dateUpload = maxSeenUploadDate ?: nowInstant)
-                } else {
-                    maxSeenUploadDate = listOfNotNull(maxSeenUploadDate, chapter.dateUpload).maxOrNull()
-                    chapter
-                }
-                newChapters.add(toAddChapter)
+                newChapters.add(chapter)
             } else {
-                if (shouldUpdateDbChapter.await(dbChapter, chapter)) {
+                val clearMissingUploadDate = chapter.dateUpload == null && dbChapter.dateUpload != null
+                if (clearMissingUploadDate || shouldUpdateDbChapter.await(dbChapter, chapter)) {
                     val shouldRenameChapter = downloadProvider.isChapterDirNameChanged(dbChapter, chapter) &&
                         downloadManager.isChapterDownloaded(
                             dbChapter.name,

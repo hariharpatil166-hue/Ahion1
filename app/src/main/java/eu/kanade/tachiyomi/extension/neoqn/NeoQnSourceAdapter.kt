@@ -15,6 +15,9 @@ import eu.kanade.tachiyomi.source.online.HttpSource
 import kotlinx.coroutines.runBlocking
 import okhttp3.Request
 import okhttp3.Response
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -90,6 +93,7 @@ class NeoQnSourceAdapter(
                 name = ch.name
                 url = ch.url
                 chapter_number = (idx + 1).toFloat()
+                date_upload = parseChapterDate(ch.dateOfRelease)
             }
         }.reversed() // Tsundoku/Mihon expects newest chapter first
     }
@@ -100,6 +104,49 @@ class NeoQnSourceAdapter(
 
     override suspend fun fetchPageText(page: Page): String {
         return api.loadHtml(page.url) ?: ""
+    }
+
+    private fun parseChapterDate(raw: String?): Long {
+        val text = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return 0L
+        val lower = text.lowercase(Locale.ENGLISH)
+
+        val relMatch = Regex("(\\d+)\\s+(sec|second|min|minute|hour|day|week|month|year)s?\\s+ago").find(lower)
+        if (relMatch != null) {
+            val amount = relMatch.groupValues[1].toIntOrNull() ?: return 0L
+            val unit = relMatch.groupValues[2]
+            val cal = Calendar.getInstance()
+            when {
+                unit.startsWith("sec") -> cal.add(Calendar.SECOND, -amount)
+                unit.startsWith("min") -> cal.add(Calendar.MINUTE, -amount)
+                unit.startsWith("hour") -> cal.add(Calendar.HOUR_OF_DAY, -amount)
+                unit.startsWith("day") -> cal.add(Calendar.DAY_OF_YEAR, -amount)
+                unit.startsWith("week") -> cal.add(Calendar.WEEK_OF_YEAR, -amount)
+                unit.startsWith("month") -> cal.add(Calendar.MONTH, -amount)
+                unit.startsWith("year") -> cal.add(Calendar.YEAR, -amount)
+            }
+            return cal.timeInMillis
+        }
+
+        val patterns = listOf(
+            "yyyy-MM-dd'T'HH:mm:ss",
+            "yyyy-MM-dd HH:mm:ss",
+            "yyyy-MM-dd",
+            "MMM dd, yyyy",
+            "MMMM dd, yyyy",
+            "dd MMM yyyy",
+            "dd/MM/yyyy",
+            "MM/dd/yyyy",
+        )
+        for (pattern in patterns) {
+            try {
+                val sdf = SimpleDateFormat(pattern, Locale.ENGLISH)
+                sdf.isLenient = false
+                val parsed = sdf.parse(text)
+                if (parsed != null) return parsed.time
+            } catch (_: Throwable) {
+            }
+        }
+        return 0L
     }
 
     private fun SearchResponse.toSManga(): SManga = SManga.create().apply {

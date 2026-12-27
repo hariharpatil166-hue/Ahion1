@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.ui.history
 
+import android.content.Context
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
@@ -14,6 +15,7 @@ import eu.kanade.domain.manga.interactor.UpdateManga
 import eu.kanade.domain.track.interactor.AddTracks
 import eu.kanade.presentation.history.HistoryUiModel
 import eu.kanade.tachiyomi.source.isNovelSource
+import eu.kanade.tachiyomi.ui.library.FilteredLibraryStore
 import eu.kanade.tachiyomi.util.lang.toLocalDate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -62,6 +64,7 @@ enum class HistoryFilter { ALL, MANGA, NOVELS }
 @ContributesIntoMap(AppScope::class, binding = binding<ViewModel>())
 class HistoryViewModel(
     @AppCoroutineScope private val appScope: CoroutineScope,
+    private val context: Context,
     private val addTracks: AddTracks,
     private val getCategories: GetCategories,
     private val getDuplicateLibraryManga: GetDuplicateLibraryManga,
@@ -95,12 +98,24 @@ class HistoryViewModel(
 
     private val dialog = MutableStateFlow<Dialog?>(null)
 
-    private val history = params
+    init {
+        FilteredLibraryStore.ensureLoaded(context)
+    }
+
+    private val history = combine(
+        params,
+        FilteredLibraryStore.membershipVersion,
+    ) { params, _ -> params }
         .flatMapLatest { params ->
-            val historyFlow = if (params.groupByNovel) {
-                getHistory.subscribeGrouped(params.query ?: "", params.limit)
+            val effectiveLimit = if (FilteredLibraryStore.activeLibrary.value == 1) {
+                params.limit
             } else {
-                getHistory.subscribe(params.query ?: "", params.limit)
+                maxOf(params.limit, 250L)
+            }
+            val historyFlow = if (params.groupByNovel) {
+                getHistory.subscribeGrouped(params.query ?: "", effectiveLimit)
+            } else {
+                getHistory.subscribe(params.query ?: "", effectiveLimit)
             }
             historyFlow
                 .distinctUntilChanged()
@@ -108,7 +123,12 @@ class HistoryViewModel(
                     logcat(LogPriority.ERROR, error)
                     _events.send(Event.InternalError)
                 }
-                .map { histories -> histories.filterBy(params.filter).toHistoryUiModels() }
+                .map { histories ->
+                    histories
+                        .filter { FilteredLibraryStore.isEntryInActiveLibrary(it.mangaId) }
+                        .filterBy(params.filter)
+                        .toHistoryUiModels()
+                }
                 .flowOn(Dispatchers.IO)
         }
         .stateIn(viewModelScope + subscriberGate, SharingStarted.Eagerly, null)
@@ -154,7 +174,9 @@ class HistoryViewModel(
     }
 
     suspend fun getNextChapter(): Chapter? {
-        return getNextChapters.await(onlyUnread = false).firstOrNull()
+        FilteredLibraryStore.ensureLoaded(context)
+        return getNextChapters.await(onlyUnread = false)
+            .firstOrNull { FilteredLibraryStore.isEntryInActiveLibrary(it.mangaId) }
     }
 
     fun getNextChapterForManga(mangaId: Long, chapterId: Long) {

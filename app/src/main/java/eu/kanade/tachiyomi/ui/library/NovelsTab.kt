@@ -138,7 +138,13 @@ data object NovelsTab : Tab {
         // Global update - fetches from sources
         val restrictToNovel = if (isJoined) null else true
         val onGlobalUpdate: suspend (Category?) -> Boolean = { category ->
-            val started = LibraryUpdateWorker.startNow(context, category, restrictToNovel = restrictToNovel)
+            val targetCustomLib = if (state.crossLibraryCategoryId == null) state.activeLibrary else null
+            val started = LibraryUpdateWorker.startNow(
+                context = context,
+                category = category,
+                restrictToNovel = restrictToNovel,
+                customLibraryId = targetCustomLib,
+            )
             scope.launch {
                 val msgRes = when {
                     !started -> MR.strings.update_already_running
@@ -153,13 +159,17 @@ data object NovelsTab : Tab {
         FilteredLibraryDrawer(
             drawerState = drawerState,
             activeLibrary = state.activeLibrary,
-            libraries = state.libraries,
+            libraries = state.visibleLibraries,
             allCategories = state.allTypeCategories,
             libraryCategoryIds = state.libraryCategoryIds,
             crossLibraryCategoryId = state.crossLibraryCategoryId,
             sortByRank = state.sortByRank,
             rankedOnly = state.rankedOnly,
             rankedCount = state.entryRanks.size,
+            statusFilter = state.statusFilter,
+            hasSecretLibrary = state.hasSecretLibrary,
+            unlockedSecretSession = state.unlockedSecretSession,
+            hasSecretPin = state.hasSecretPin,
             gesturesEnabled = !state.selectionMode && state.toolbarQuery == null,
             onSelectLibrary = viewModel::switchLibrary,
             onAddLibrary = { name -> viewModel.addLibrary(name) },
@@ -167,6 +177,11 @@ data object NovelsTab : Tab {
             onDeleteLibrary = viewModel::deleteLibrary,
             onSetLibraryCategories = viewModel::setLibraryCategories,
             onSelectCrossLibraryCategory = viewModel::setCrossLibraryCategoryFilter,
+            onSelectStatusFilter = viewModel::setStatusFilter,
+            onSetLibrarySecret = viewModel::setLibrarySecret,
+            onSetSecretPin = viewModel::setSecretPin,
+            onUnlockSecretWithPin = viewModel::unlockSecretLibrariesWithPin,
+            onLockSecretLibraries = viewModel::lockSecretLibraries,
             onToggleSortByRank = viewModel::toggleSortByRank,
             onToggleRankedOnly = viewModel::toggleRankedOnly,
             onOpenNavBarStyle = HomeScreen::openNavBarStyleDialog,
@@ -189,6 +204,8 @@ data object NovelsTab : Tab {
                         selectedCount = state.selection.size,
                         selectedCommonRank = state.selectedCommonRank,
                         hasAnySelectedRank = state.hasAnySelectedRank,
+                        selectedCommonStatus = state.selectedCommonStatusOverride,
+                        hasAnySelectedStatus = state.hasAnySelectedStatusOverride,
                         isSearching = state.toolbarQuery != null,
                         onOpenDrawer = { scope.launch { drawerState.open() } },
                         onSetLibraries = viewModel::openChangeLibraryDialog,
@@ -199,6 +216,17 @@ data object NovelsTab : Tab {
                                     "Assigned rank #$rank"
                                 } else {
                                     "Cleared rank"
+                                }
+                                snackbarHostState.showSnackbar(msg)
+                            }
+                        },
+                        onSetStatus = { status ->
+                            viewModel.setStatusOverrideForSelection(status)
+                            scope.launch {
+                                val msg = if (status != null) {
+                                    "Status set to ${statusLabel(status)}"
+                                } else {
+                                    "Status reset to Website"
                                 }
                                 snackbarHostState.showSnackbar(msg)
                             }

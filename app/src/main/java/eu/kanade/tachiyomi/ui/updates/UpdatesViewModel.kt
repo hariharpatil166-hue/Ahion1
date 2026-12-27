@@ -22,6 +22,7 @@ import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.download.model.Download
 import eu.kanade.tachiyomi.data.library.LibraryUpdateWorker
+import eu.kanade.tachiyomi.ui.library.FilteredLibraryStore
 import eu.kanade.tachiyomi.source.isNovelSource
 import eu.kanade.tachiyomi.util.lang.toLocalDate
 import eu.kanade.tachiyomi.util.system.workManager
@@ -156,6 +157,7 @@ class UpdatesViewModel(
 
     init {
         DeletedUpdateLogsStore.ensureLoaded(context)
+        FilteredLibraryStore.ensureLoaded(context)
         viewModelScope.launch(Dispatchers.IO) {
             // Set date limit for recent chapters
             val dateThreshold = Clock.System.now().minus(3, DateTimeUnit.MONTH, TimeZone.currentSystemDefault())
@@ -183,17 +185,19 @@ class UpdatesViewModel(
                 combine(
                     libraryPreferences.lastUpdatesClearedTimestamp.changes(),
                     DeletedUpdateLogsStore.state,
-                    ::Pair,
+                    FilteredLibraryStore.membershipVersion,
+                    ::Triple,
                 ),
                 // needed for Kotlin filters (downloaded)
                 getUpdatesItemPreferenceFlow().distinctUntilChanged { old, new ->
                     old.filterDownloaded == new.filterDownloaded
                 },
             ) { updates, _, _, clearState, itemPreferences ->
-                val (clearedAt, deletedLogs) = clearState
+                val (clearedAt, deletedLogs, _) = clearState
                 val filteredUpdates = updates.filter { update ->
                     (clearedAt <= 0L || update.dateFetch.toEpochMilliseconds() > clearedAt) &&
-                        !deletedLogs.isHidden(update)
+                        !deletedLogs.isHidden(update) &&
+                        FilteredLibraryStore.isEntryInActiveLibrary(update.mangaId)
                 }
                 latestUpdates = filteredUpdates
                 val items = filteredUpdates
@@ -216,7 +220,12 @@ class UpdatesViewModel(
                             hasMore &&
                             updateItems.groupBy { it.update.mangaId }.size < GROUPED_NOVEL_TARGET
 
-                    if (shouldPrefetchForGroupedView) {
+                    val shouldPrefetchForActiveLibrary =
+                        hasMore &&
+                            updateItems.size < 15 &&
+                            currentLimit.value < GetUpdates.PAGE_SIZE * 10
+
+                    if (shouldPrefetchForGroupedView || shouldPrefetchForActiveLibrary) {
                         state.update { it.copy(isLoadingMore = true) }
                         currentLimit.value += GetUpdates.PAGE_SIZE
                         return@collectLatest
@@ -322,7 +331,11 @@ class UpdatesViewModel(
     }
 
     suspend fun updateLibrary(): Boolean {
-        val started = LibraryUpdateWorker.startNow(context.workManager)
+        FilteredLibraryStore.ensureLoaded(context)
+        val started = LibraryUpdateWorker.startNow(
+            context = context,
+            customLibraryId = FilteredLibraryStore.activeLibrary.value,
+        )
         _events.send(Event.LibraryUpdateTriggered(started))
         return started
     }

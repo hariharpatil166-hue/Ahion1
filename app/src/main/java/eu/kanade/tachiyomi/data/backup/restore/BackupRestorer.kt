@@ -12,6 +12,8 @@ import eu.kanade.tachiyomi.data.backup.models.BackupExtensionStore
 import eu.kanade.tachiyomi.data.backup.models.BackupPreference
 import eu.kanade.tachiyomi.data.backup.models.BackupSource
 import eu.kanade.tachiyomi.data.backup.models.BackupSourcePreferences
+import eu.kanade.tachiyomi.data.backup.models.StringPreferenceValue
+import eu.kanade.tachiyomi.ui.library.FilteredLibraryStore
 import eu.kanade.tachiyomi.data.backup.restore.restorers.CategoriesRestorer
 import eu.kanade.tachiyomi.data.backup.restore.restorers.ExtensionStoreRestorer
 import eu.kanade.tachiyomi.data.backup.restore.restorers.MangaRestorer
@@ -26,7 +28,10 @@ import kotlinx.coroutines.launch
 import logcat.LogPriority
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.system.logcat
+import tachiyomi.domain.category.interactor.GetCategories
 import tachiyomi.domain.manga.interactor.GetLibraryManga
+import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.source.repository.StubSourceRepository
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
@@ -54,6 +59,8 @@ class BackupRestorer(
     private val getLibraryManga: GetLibraryManga,
     private val sourceManager: SourceManager,
     private val stubSourceRepository: StubSourceRepository,
+    private val getCategories: GetCategories,
+    private val mangaRepository: MangaRepository,
 ) {
 
     @AssistedFactory
@@ -134,6 +141,16 @@ class BackupRestorer(
             restoreAmount += 1
         }
 
+        var filteredLibBackupJson: String? = null
+        val standardAppPreferences = backup.backupPreferences.filter { pref ->
+            if (pref.key == FilteredLibraryStore.BACKUP_PREF_KEY) {
+                filteredLibBackupJson = (pref.value as? StringPreferenceValue)?.value
+                false
+            } else {
+                true
+            }
+        }
+
         coroutineScope {
             // Categories MUST be restored before preferences because preference restoration
             // maps backup category IDs → current DB category IDs by name.  Running both
@@ -146,7 +163,7 @@ class BackupRestorer(
             categoriesJob?.join()
 
             if (options.appSettings) {
-                restoreAppPreferences(backup.backupPreferences, backup.backupCategories.takeIf { options.categories })
+                restoreAppPreferences(standardAppPreferences, backup.backupCategories.takeIf { options.categories })
             }
             if (options.sourceSettings) {
                 restoreSourcePreferences(backup.backupSourcePreferences)
@@ -159,6 +176,24 @@ class BackupRestorer(
             }
 
             // TODO: optionally trigger online library + tracker update
+        }
+
+        val jsonToImport = filteredLibBackupJson
+        if (!jsonToImport.isNullOrBlank() && (options.libraryEntries || options.appSettings)) {
+            runCatching {
+                val allFavorites = mutableListOf<Manga>()
+                var afterId = 0L
+                while (true) {
+                    val page = mangaRepository.getFavoritesAfter(afterId, 500L)
+                    if (page.isEmpty()) break
+                    afterId = page.last().id
+                    allFavorites.addAll(page)
+                }
+                val allCategories = getCategories.await()
+                FilteredLibraryStore.importBackupJson(context, jsonToImport, allFavorites, allCategories)
+            }.onFailure { e ->
+                logcat(LogPriority.ERROR, e) { "Failed to restore custom libraries backup" }
+            }
         }
     }
 

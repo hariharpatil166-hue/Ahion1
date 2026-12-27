@@ -2,7 +2,10 @@ package eu.kanade.presentation.manga
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
@@ -23,21 +26,29 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.SmallExtendedFloatingActionButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.animateFloatingActionButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onSizeChanged
@@ -63,6 +74,9 @@ import eu.kanade.presentation.util.formatChapterNumber
 import eu.kanade.tachiyomi.data.download.model.Download
 import eu.kanade.tachiyomi.source.getNameForMangaInfo
 import eu.kanade.tachiyomi.ui.manga.ChapterList
+import eu.kanade.tachiyomi.source.model.SManga
+import eu.kanade.tachiyomi.ui.library.FilteredLibraryStore
+import eu.kanade.tachiyomi.ui.library.statusLabel
 import eu.kanade.tachiyomi.ui.manga.MangaViewModel
 import eu.kanade.tachiyomi.util.chapter.getNextUnread
 import eu.kanade.tachiyomi.util.system.copyToClipboard
@@ -120,6 +134,7 @@ fun MangaScreen(
     // For top action menu
     onShareClicked: (() -> Unit)?,
     onDownloadActionClicked: ((DownloadAction) -> Unit)?,
+    onCustomDownloadClicked: ((Int) -> Unit)? = null,
     onEditCategoryClicked: (() -> Unit)?,
     onEditFetchIntervalClicked: (() -> Unit)?,
     onMigrateClicked: (() -> Unit)?,
@@ -186,6 +201,7 @@ fun MangaScreen(
             onCoverClicked = onCoverClicked,
             onShareClicked = onShareClicked,
             onDownloadActionClicked = onDownloadActionClicked,
+            onCustomDownloadClicked = onCustomDownloadClicked,
             onEditCategoryClicked = onEditCategoryClicked,
             onEditIntervalClicked = onEditFetchIntervalClicked,
             onMigrateClicked = onMigrateClicked,
@@ -239,6 +255,7 @@ fun MangaScreen(
             onCoverClicked = onCoverClicked,
             onShareClicked = onShareClicked,
             onDownloadActionClicked = onDownloadActionClicked,
+            onCustomDownloadClicked = onCustomDownloadClicked,
             onEditCategoryClicked = onEditCategoryClicked,
             onEditIntervalClicked = onEditFetchIntervalClicked,
             onMigrateClicked = onMigrateClicked,
@@ -302,6 +319,7 @@ private fun MangaScreenSmallImpl(
     // For top action menu
     onShareClicked: (() -> Unit)?,
     onDownloadActionClicked: ((DownloadAction) -> Unit)?,
+    onCustomDownloadClicked: ((Int) -> Unit)? = null,
     onEditCategoryClicked: (() -> Unit)?,
     onEditIntervalClicked: (() -> Unit)?,
     onMigrateClicked: (() -> Unit)?,
@@ -385,6 +403,7 @@ private fun MangaScreenSmallImpl(
                 onClickFilter = onFilterClicked,
                 onClickShare = onShareClicked,
                 onClickDownload = onDownloadActionClicked,
+                onClickCustomDownload = onCustomDownloadClicked,
                 onClickEditCategory = onEditCategoryClicked,
                 onClickRefresh = onRefresh,
                 onClickMigrate = onMigrateClicked,
@@ -474,16 +493,43 @@ private fun MangaScreenSmallImpl(
                         key = MangaScreenItem.INFO_BOX,
                         contentType = MangaScreenItem.INFO_BOX,
                     ) {
-                        MangaInfoBox(
-                            isTabletUi = false,
-                            appBarPadding = topPadding,
-                            manga = state.manga,
-                            sourceName = if (showSourceName) remember { state.source.getNameForMangaInfo() } else "",
-                            isStubSource = remember { state.source is StubSource },
-                            categories = state.categories,
-                            onCoverClick = onCoverClicked,
-                            doSearch = onSearch,
-                        )
+                        LaunchedEffect(Unit) { FilteredLibraryStore.ensureLoaded(context) }
+                        val statusOverrides by FilteredLibraryStore.entryStatusOverrides.collectAsState()
+                        val manualStatus = statusOverrides[state.manga.id]
+                        val displayManga = remember(state.manga, manualStatus) {
+                            if (manualStatus != null) state.manga.copy(status = manualStatus.toLong()) else state.manga
+                        }
+                        var showStatusDialog by remember { mutableStateOf(false) }
+
+                        Column {
+                            MangaInfoBox(
+                                isTabletUi = false,
+                                appBarPadding = topPadding,
+                                manga = displayManga,
+                                sourceName = if (showSourceName) remember { state.source.getNameForMangaInfo() } else "",
+                                isStubSource = remember { state.source is StubSource },
+                                categories = state.categories,
+                                onCoverClick = onCoverClicked,
+                                doSearch = onSearch,
+                            )
+                            MangaManualStatusRow(
+                                websiteStatus = state.manga.status.toInt(),
+                                manualStatus = manualStatus,
+                                onClick = { showStatusDialog = true },
+                            )
+                        }
+
+                        if (showStatusDialog) {
+                            MangaManualStatusDialog(
+                                websiteStatus = state.manga.status.toInt(),
+                                currentOverride = manualStatus,
+                                onDismiss = { showStatusDialog = false },
+                                onSelect = { chosen ->
+                                    FilteredLibraryStore.setEntryStatusOverrides(context, setOf(state.manga.id), chosen)
+                                    showStatusDialog = false
+                                },
+                            )
+                        }
                     }
 
                     item(
@@ -594,6 +640,7 @@ fun MangaScreenLargeImpl(
     // For top action menu
     onShareClicked: (() -> Unit)?,
     onDownloadActionClicked: ((DownloadAction) -> Unit)?,
+    onCustomDownloadClicked: ((Int) -> Unit)? = null,
     onEditCategoryClicked: (() -> Unit)?,
     onEditIntervalClicked: (() -> Unit)?,
     onMigrateClicked: (() -> Unit)?,
@@ -670,6 +717,7 @@ fun MangaScreenLargeImpl(
                 onClickFilter = onFilterButtonClicked,
                 onClickShare = onShareClicked,
                 onClickDownload = onDownloadActionClicked,
+                onClickCustomDownload = onCustomDownloadClicked,
                 onClickEditCategory = onEditCategoryClicked,
                 onClickRefresh = onRefresh,
                 onClickMigrate = onMigrateClicked,
@@ -758,16 +806,40 @@ fun MangaScreenLargeImpl(
                             .verticalScroll(rememberScrollState())
                             .padding(bottom = contentPadding.calculateBottomPadding()),
                     ) {
+                        LaunchedEffect(Unit) { FilteredLibraryStore.ensureLoaded(context) }
+                        val statusOverrides by FilteredLibraryStore.entryStatusOverrides.collectAsState()
+                        val manualStatus = statusOverrides[state.manga.id]
+                        val displayManga = remember(state.manga, manualStatus) {
+                            if (manualStatus != null) state.manga.copy(status = manualStatus.toLong()) else state.manga
+                        }
+                        var showStatusDialog by remember { mutableStateOf(false) }
+
                         MangaInfoBox(
                             isTabletUi = true,
                             appBarPadding = contentPadding.calculateTopPadding(),
-                            manga = state.manga,
+                            manga = displayManga,
                             sourceName = if (showSourceName) remember { state.source.getNameForMangaInfo() } else "",
                             isStubSource = remember { state.source is StubSource },
                             categories = state.categories,
                             onCoverClick = onCoverClicked,
                             doSearch = onSearch,
                         )
+                        MangaManualStatusRow(
+                            websiteStatus = state.manga.status.toInt(),
+                            manualStatus = manualStatus,
+                            onClick = { showStatusDialog = true },
+                        )
+                        if (showStatusDialog) {
+                            MangaManualStatusDialog(
+                                websiteStatus = state.manga.status.toInt(),
+                                currentOverride = manualStatus,
+                                onDismiss = { showStatusDialog = false },
+                                onSelect = { chosen ->
+                                    FilteredLibraryStore.setEntryStatusOverrides(context, setOf(state.manga.id), chosen)
+                                    showStatusDialog = false
+                                },
+                            )
+                        }
                         MangaActionRow(
                             favorite = state.manga.favorite,
                             trackingCount = state.trackingCount,
@@ -1011,7 +1083,9 @@ private fun LazyListScope.sharedChapterItems(
                             item.chapter.chapterNumber,
                         )
                     },
-                    date = relativeDateText(item.chapter.dateUpload),
+                    date = item.chapter.dateUpload
+                        ?.takeIf { it.toEpochMilliseconds() > 0L }
+                        ?.let { relativeDateText(it) },
                     readProgress = item.chapter.lastPageRead
                         .takeIf { !item.chapter.read && it > 0L }
                         ?.let {
@@ -1075,4 +1149,87 @@ private fun onChapterItemClick(
         isAnyChapterSelected -> onToggleSelection(true)
         else -> onChapterClicked(chapterItem.chapter)
     }
+}
+
+
+@Composable
+private fun MangaManualStatusRow(
+    websiteStatus: Int,
+    manualStatus: Int?,
+    onClick: () -> Unit,
+) {
+    val label = if (manualStatus != null) {
+        "Status: ${statusLabel(manualStatus)} (Manual)"
+    } else {
+        "Status: ${statusLabel(websiteStatus)} (Website)"
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.Start,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AssistChip(
+            onClick = onClick,
+            label = {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            },
+        )
+    }
+}
+
+@Composable
+private fun MangaManualStatusDialog(
+    websiteStatus: Int,
+    currentOverride: Int?,
+    onDismiss: () -> Unit,
+    onSelect: (Int?) -> Unit,
+) {
+    val options: List<Pair<Int?, String>> = listOf(
+        null to "Website (${statusLabel(websiteStatus)})",
+        SManga.ONGOING to "Ongoing",
+        SManga.COMPLETED to "Completed",
+        SManga.ON_HIATUS to "On Hiatus",
+        SManga.CANCELLED to "Cancelled",
+        SManga.PUBLISHING_FINISHED to "Publishing Finished",
+        SManga.LICENSED to "Licensed",
+        SManga.UNKNOWN to "Unknown",
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Set Status") },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                options.forEach { (statusCode, title) ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelect(statusCode) }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(
+                            selected = currentOverride == statusCode,
+                            onClick = { onSelect(statusCode) },
+                        )
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.padding(start = 8.dp),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close")
+            }
+        },
+    )
 }

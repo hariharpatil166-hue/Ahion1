@@ -184,6 +184,7 @@ class MangaScreen(
                 shareManga(context, viewModel.manga, viewModel.source)
             }.takeIf { hasWebViewSupport },
             onDownloadActionClicked = viewModel::runDownloadAction.takeIf { !successState.source.isLocalOrStub() },
+            onCustomDownloadClicked = viewModel::downloadCustomChapters.takeIf { !successState.source.isLocalOrStub() },
             onEditCategoryClicked = viewModel::showChangeCategoryDialog.takeIf { successState.manga.favorite },
             onEditFetchIntervalClicked = viewModel::showSetFetchIntervalDialog.takeIf {
                 successState.manga.favorite

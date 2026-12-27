@@ -28,6 +28,7 @@ import eu.kanade.tachiyomi.network.interceptor.withRateLimitWaitUpdates
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.model.UpdateStrategy
 import eu.kanade.tachiyomi.source.rateLimitHost
+import eu.kanade.tachiyomi.ui.library.FilteredLibraryStore
 import eu.kanade.tachiyomi.util.lang.chop
 import eu.kanade.tachiyomi.util.source.getMangaUrlOrNull
 import eu.kanade.tachiyomi.util.storage.getUriCompat
@@ -167,7 +168,16 @@ class LibraryUpdateWorker(private val context: Context, workerParams: WorkerPara
             } else {
                 null
             }
-            addMangaToQueue(categoryId, restrictToNovel)
+            val customLibraryId = if (inputData.hasKeyWithValueOfType(
+                    KEY_CUSTOM_LIBRARY_ID,
+                    Int::class.javaObjectType,
+                )
+            ) {
+                inputData.getInt(KEY_CUSTOM_LIBRARY_ID, -1).takeIf { it > 0 }
+            } else {
+                null
+            }
+            addMangaToQueue(categoryId, restrictToNovel, customLibraryId)
         }
 
         return withContext(Dispatchers.IO) {
@@ -239,7 +249,8 @@ class LibraryUpdateWorker(private val context: Context, workerParams: WorkerPara
      *
      * @param categoryId the ID of the category to update, or -1 if no category specified.
      */
-    private suspend fun addMangaToQueue(categoryId: Long, restrictToNovel: Boolean? = null) {
+    private suspend fun addMangaToQueue(categoryId: Long, restrictToNovel: Boolean? = null, customLibraryId: Int? = null) {
+        FilteredLibraryStore.ensureLoaded(context)
         // Defer library loading - just set filter criteria
         val includedCategories = if (categoryId != -1L) {
             listOf(categoryId)
@@ -283,8 +294,24 @@ class LibraryUpdateWorker(private val context: Context, workerParams: WorkerPara
             listByCategory
         }
 
-        mangaToUpdate = listToUpdate
+        val listByLibrary = if (customLibraryId != null) {
+            listToUpdate.filter { manga ->
+                FilteredLibraryStore.isEntryInLibrary(
+                    mangaId = manga.id,
+                    libraryId = customLibraryId,
+                    includeLockedSecret = true,
+                )
+            }
+        } else {
+            listToUpdate.filter { manga ->
+                !FilteredLibraryStore.isEntryInAnySecretLibrary(manga.id) ||
+                    FilteredLibraryStore.unlockedSecretSession.value
+            }
+        }
+
+        mangaToUpdate = listByLibrary
             .filter {
+                val effectiveStatus = FilteredLibraryStore.getEffectiveStatus(it.id, it.status)
                 when {
                     it.updateStrategy == UpdateStrategy.ONLY_FETCH_ONCE && it.totalChapters > 0L -> {
                         skippedUpdates.add(
@@ -293,7 +320,7 @@ class LibraryUpdateWorker(private val context: Context, workerParams: WorkerPara
                         false
                     }
 
-                    MANGA_NON_COMPLETED in restrictions && it.status.toInt() == SManga.COMPLETED -> {
+                    MANGA_NON_COMPLETED in restrictions && effectiveStatus == SManga.COMPLETED -> {
                         skippedUpdates.add(it.toManga() to context.stringResource(MR.strings.skipped_reason_completed))
                         false
                     }
@@ -697,6 +724,7 @@ class LibraryUpdateWorker(private val context: Context, workerParams: WorkerPara
         private const val KEY_IGNORE_SKIP = "ignore_skip"
 
         private const val KEY_RESTRICT_TO_NOVEL = "restrict_to_novel"
+        private const val KEY_CUSTOM_LIBRARY_ID = "custom_library_id"
 
         fun setupTask(
             context: Context,
@@ -758,6 +786,7 @@ class LibraryUpdateWorker(private val context: Context, workerParams: WorkerPara
             fetchDetails: Boolean = false,
             ignoreSkipRecentlyUpdated: Boolean = false,
             restrictToNovel: Boolean? = null,
+            customLibraryId: Int? = null,
         ): Boolean = startNow(
             workManager = context.workManager,
             category = category,
@@ -767,6 +796,7 @@ class LibraryUpdateWorker(private val context: Context, workerParams: WorkerPara
             ignoreSkipRecentlyUpdated = ignoreSkipRecentlyUpdated,
             restrictToNovel = restrictToNovel,
             cacheDir = context.cacheDir,
+            customLibraryId = customLibraryId,
         )
 
         /**
@@ -782,6 +812,7 @@ class LibraryUpdateWorker(private val context: Context, workerParams: WorkerPara
             ignoreSkipRecentlyUpdated: Boolean = false,
             restrictToNovel: Boolean? = null,
             cacheDir: File? = null,
+            customLibraryId: Int? = null,
         ): Boolean {
             val manualPending = workManager.getWorkInfosForUniqueWorkFlow(WORK_NAME_MANUAL).first()
                 .any { !it.state.isFinished }
@@ -796,6 +827,7 @@ class LibraryUpdateWorker(private val context: Context, workerParams: WorkerPara
                 putBoolean(KEY_FETCH_CHAPTERS, fetchChapters)
                 putBoolean(KEY_IGNORE_SKIP, ignoreSkipRecentlyUpdated)
                 if (restrictToNovel != null) putBoolean(KEY_RESTRICT_TO_NOVEL, restrictToNovel)
+                if (customLibraryId != null) putInt(KEY_CUSTOM_LIBRARY_ID, customLibraryId)
 
                 if (mangaIds != null) {
                     if (mangaIds.size <= 500 || cacheDir == null) {

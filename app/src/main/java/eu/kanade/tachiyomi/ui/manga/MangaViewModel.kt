@@ -1057,6 +1057,14 @@ class MangaViewModel(
         }
     }
 
+    fun downloadCustomChapters(amount: Int) {
+        if (amount <= 0) return
+        val chaptersToDownload = getUnreadChaptersSorted().take(amount)
+        if (chaptersToDownload.isNotEmpty()) {
+            startDownload(chaptersToDownload, false)
+        }
+    }
+
     private fun cancelDownload(chapterId: Long) {
         val activeDownload = downloadManager.getQueuedDownloadOrNull(chapterId) ?: return
         viewModelScope.launch {
