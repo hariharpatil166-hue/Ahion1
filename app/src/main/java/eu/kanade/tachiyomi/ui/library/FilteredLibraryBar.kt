@@ -894,7 +894,7 @@ internal fun FilteredLibraryDrawer(
                             if (mismatch) {
                                 Text("PINs do not match")
                             } else {
-                                Text("Long-press the "Libraries" header to unlock after locking.")
+                                Text("Long-press the \"Libraries\" header to unlock after locking.")
                             }
                         },
                         modifier = Modifier.fillMaxWidth(),
