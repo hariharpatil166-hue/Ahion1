@@ -1,5 +1,18 @@
 package eu.kanade.presentation.manga
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -93,37 +106,46 @@ fun ChapterSettingsDialog(
             )
         },
     ) { page ->
+        val sectionTitle = when (page) {
+            0 -> "CHAPTER FILTERS"
+            1 -> "SORT ORDER"
+            else -> "DISPLAY MODE"
+        }
         Column(
             modifier = Modifier
-                .padding(vertical = TabbedDialogPaddings.Vertical)
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp)
                 .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            when (page) {
-                0 -> {
-                    FilterPage(
-                        downloadFilter = manga?.downloadedFilter ?: TriState.DISABLED,
-                        onDownloadFilterChanged = onDownloadFilterChanged
-                            .takeUnless { downloadedOnly },
-                        unreadFilter = manga?.unreadFilter ?: TriState.DISABLED,
-                        onUnreadFilterChanged = onUnreadFilterChanged,
-                        bookmarkedFilter = manga?.bookmarkedFilter ?: TriState.DISABLED,
-                        onBookmarkedFilterChanged = onBookmarkedFilterChanged,
-                        scanlatorFilterActive = scanlatorFilterActive,
-                        onScanlatorFilterClicked = onScanlatorFilterClicked,
-                    )
-                }
-                1 -> {
-                    SortPage(
-                        sortingMode = manga?.sorting ?: 0,
-                        sortDescending = manga?.sortDescending() ?: false,
-                        onItemSelected = onSortModeChanged,
-                    )
-                }
-                2 -> {
-                    DisplayPage(
-                        displayMode = manga?.displayMode ?: 0,
-                        onItemSelected = onDisplayModeChanged,
-                    )
+            ChapterSheetSectionCard(title = sectionTitle) {
+                when (page) {
+                    0 -> {
+                        FilterPage(
+                            downloadFilter = manga?.downloadedFilter ?: TriState.DISABLED,
+                            onDownloadFilterChanged = onDownloadFilterChanged
+                                .takeUnless { downloadedOnly },
+                            unreadFilter = manga?.unreadFilter ?: TriState.DISABLED,
+                            onUnreadFilterChanged = onUnreadFilterChanged,
+                            bookmarkedFilter = manga?.bookmarkedFilter ?: TriState.DISABLED,
+                            onBookmarkedFilterChanged = onBookmarkedFilterChanged,
+                            scanlatorFilterActive = scanlatorFilterActive,
+                            onScanlatorFilterClicked = onScanlatorFilterClicked,
+                        )
+                    }
+                    1 -> {
+                        SortPage(
+                            sortingMode = manga?.sorting ?: 0,
+                            sortDescending = manga?.sortDescending() ?: false,
+                            onItemSelected = onSortModeChanged,
+                        )
+                    }
+                    2 -> {
+                        DisplayPage(
+                            displayMode = manga?.displayMode ?: 0,
+                            onItemSelected = onDisplayModeChanged,
+                        )
+                    }
                 }
             }
         }
@@ -163,30 +185,87 @@ private fun ColumnScope.FilterPage(
 }
 
 @Composable
+private fun ChapterSheetSectionCard(
+    title: String,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val cardBg = if (isDark) Color(0xFF141823) else MaterialTheme.colorScheme.surface
+    val cardBorder = if (isDark) Color.White.copy(alpha = 0.08f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+    val accent = if (isDark) Color(0xFF38BDF8) else MaterialTheme.colorScheme.primary
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(horizontal = 4.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(12.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(accent),
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.0.sp,
+                color = accent,
+            )
+        }
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = cardBg,
+            border = BorderStroke(1.dp, cardBorder),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 6.dp),
+                content = content,
+            )
+        }
+    }
+}
+
+@Composable
 fun ScanlatorFilterItem(
     active: Boolean,
     onClick: () -> Unit,
 ) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val activeTint = if (isDark) Color(0xFF38BDF8) else MaterialTheme.colorScheme.active
+    val tint = if (active) activeTint else LocalContentColor.current
+
     Row(
         modifier = Modifier
             .clickable(onClick = onClick)
             .fillMaxWidth()
-            .padding(horizontal = TabbedDialogPaddings.Horizontal, vertical = 12.dp),
+            .padding(horizontal = TabbedDialogPaddings.Horizontal, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(24.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Icon(
-            imageVector = MaterialSymbols.Rounded.Group,
-            contentDescription = null,
-            tint = if (active) {
-                MaterialTheme.colorScheme.active
-            } else {
-                LocalContentColor.current
-            },
-        )
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(tint.copy(alpha = if (active) 0.18f else 0.08f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = MaterialSymbols.Rounded.Group,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(18.dp),
+            )
+        }
         Text(
             text = stringResource(MR.strings.scanlator),
             style = MaterialTheme.typography.bodyMedium,
+            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
         )
     }
 }

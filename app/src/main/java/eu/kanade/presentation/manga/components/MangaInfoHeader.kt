@@ -9,6 +9,8 @@ import androidx.compose.animation.graphics.vector.AnimatedImageVector
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
@@ -21,6 +23,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.appendInlineContent
@@ -51,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
@@ -69,6 +74,7 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
@@ -130,6 +136,8 @@ fun MangaInfoBox(
     onCoverClick: () -> Unit,
     doSearch: (query: String, global: Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    collapseFraction: Float = 0f,
+    drawBackdrop: Boolean = true,
 ) {
     val context = LocalContext.current
     LaunchedEffect(Unit) {
@@ -153,38 +161,37 @@ fun MangaInfoBox(
     }
 
     Box(modifier = modifier.clipToBounds()) {
-        // Genre-blended ambient wash
-        if (genreBackdropBrush != null) {
-            Box(
+        if (drawBackdrop) {
+            if (genreBackdropBrush != null) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(genreBackdropBrush),
+                )
+            }
+            val backdropGradientColors = listOf(
+                Color.Transparent,
+                screenBg,
+            )
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(manga)
+                    .crossfade(true)
+                    .build(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .matchParentSize()
-                    .background(genreBackdropBrush),
+                    .drawWithContent {
+                        drawContent()
+                        drawRect(
+                            brush = Brush.verticalGradient(colors = backdropGradientColors),
+                        )
+                    }
+                    .blur(6.dp)
+                    .alpha(0.24f),
             )
         }
-
-        // Blurred cover backdrop
-        val backdropGradientColors = listOf(
-            Color.Transparent,
-            screenBg,
-        )
-        AsyncImage(
-            model = ImageRequest.Builder(context)
-                .data(manga)
-                .crossfade(true)
-                .build(),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .matchParentSize()
-                .drawWithContent {
-                    drawContent()
-                    drawRect(
-                        brush = Brush.verticalGradient(colors = backdropGradientColors),
-                    )
-                }
-                .blur(6.dp)
-                .alpha(0.24f),
-        )
 
         // Faint display-font rank watermark layered behind banner content
         if (mangaRank != null) {
@@ -213,6 +220,7 @@ fun MangaInfoBox(
                     categories = categories,
                     onCoverClick = onCoverClick,
                     doSearch = doSearch,
+                    collapseFraction = collapseFraction,
                 )
             } else {
                 MangaAndSourceTitlesLarge(
@@ -458,26 +466,42 @@ private fun MangaAndSourceTitlesSmall(
     categories: List<Category>,
     onCoverClick: () -> Unit,
     doSearch: (query: String, global: Boolean) -> Unit,
+    collapseFraction: Float = 0f,
 ) {
-    Row(
+    val t = collapseFraction.coerceIn(0f, 1f)
+    val context = LocalContext.current
+    val coverRequest = remember(manga.id, manga.thumbnailUrl, manga.coverLastModified) {
+        ImageRequest.Builder(context)
+            .data(manga)
+            .crossfade(true)
+            .build()
+    }
+
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, top = appBarPadding + 16.dp, end = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(top = appBarPadding + 14.dp, bottom = 8.dp),
     ) {
-        MangaCover.Book(
-            modifier = Modifier
-                .sizeIn(maxWidth = 100.dp)
-                .align(Alignment.Top),
-            data = ImageRequest.Builder(LocalContext.current)
-                .data(manga)
-                .crossfade(true)
-                .build(),
-            contentDescription = stringResource(MR.strings.manga_cover),
-            onClick = onCoverClick,
-        )
+        val expandedCoverW = 158.dp
+        val collapsedCoverW = 98.dp
+        val currentCoverW = lerp(expandedCoverW, collapsedCoverW, t)
+        val expandedStartX = ((maxWidth - expandedCoverW) / 2f).coerceAtLeast(16.dp)
+        val collapsedStartX = 16.dp
+        val currentCoverX = lerp(expandedStartX, collapsedStartX, t)
+
+        val expandedCoverH = expandedCoverW * 1.5f
+        val infoTopOffset = lerp(expandedCoverH + 14.dp, 0.dp, t)
+        val infoStartPadding = lerp(20.dp, collapsedStartX + collapsedCoverW + 16.dp, t)
+
         Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    start = infoStartPadding,
+                    end = 16.dp,
+                    top = infoTopOffset,
+                ),
+            horizontalAlignment = if (t < 0.45f) Alignment.CenterHorizontally else Alignment.Start,
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             MangaContentInfo(
@@ -490,8 +514,19 @@ private fun MangaAndSourceTitlesSmall(
                 isStubSource = isStubSource,
                 categories = categories,
                 doSearch = doSearch,
+                textAlign = if (t < 0.45f) TextAlign.Center else TextAlign.Start,
             )
         }
+
+        MangaCover.Book(
+            modifier = Modifier
+                .offset(x = currentCoverX, y = 0.dp)
+                .width(currentCoverW)
+                .clip(RoundedCornerShape(lerp(14.dp, 8.dp, t))),
+            data = coverRequest,
+            contentDescription = stringResource(MR.strings.manga_cover),
+            onClick = onCoverClick,
+        )
     }
 }
 

@@ -26,7 +26,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastAll
 import androidx.compose.ui.util.fastAny
@@ -93,8 +97,11 @@ fun UpdateScreen(
     }
 
     val scope = rememberCoroutineScope()
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val screenBg = if (isDark) Color(0xFF0B0C10) else Color(0xFFF3F5F9)
 
     Scaffold(
+        containerColor = screenBg,
         topBar = { scrollBehavior ->
             UpdatesAppBar(
                 onCalendarClicked = { onCalendarClicked() },
@@ -159,7 +166,11 @@ fun UpdateScreen(
                     }
 
                     FastScrollLazyColumn(
-                        contentPadding = contentPadding,
+                        modifier = Modifier.background(screenBg),
+                        contentPadding = PaddingValues(
+                            top = contentPadding.calculateTopPadding(),
+                            bottom = contentPadding.calculateBottomPadding() + 92.dp,
+                        ),
                         state = lazyListState,
                     ) {
                         if (showFilterChips) {

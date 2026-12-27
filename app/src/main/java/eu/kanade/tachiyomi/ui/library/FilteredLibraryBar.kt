@@ -1498,28 +1498,43 @@ internal fun FilteredLibraryTopBar(
 ) {
     var showRankDialog by remember { mutableStateOf(false) }
     var showStatusDialog by remember { mutableStateOf(false) }
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val topBarGlass = if (isDark) Color(0xD90D1017) else MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
+    val topBarBorder = if (isDark) Color(0xFF38BDF8).copy(alpha = 0.22f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
 
-    Column {
-        Box(modifier = Modifier.fillMaxWidth()) {
-            toolbar()
-            if (!selectionMode && !isSearching) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .width(160.dp)
-                        .height(64.dp)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = onOpenDrawer,
-                        ),
-                )
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Surface(
+            shape = RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp),
+            color = topBarGlass,
+            border = BorderStroke(1.dp, topBarBorder),
+            shadowElevation = 6.dp,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                toolbar()
+                if (!selectionMode && !isSearching) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .width(160.dp)
+                            .height(64.dp)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = onOpenDrawer,
+                            ),
+                    )
+                }
             }
         }
         if (selectionMode) {
             Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                color = if (isDark) Color(0xFF141823) else MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, topBarBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
             ) {
                 Row(
                     modifier = Modifier

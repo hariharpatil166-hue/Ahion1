@@ -2,6 +2,16 @@
 
 package eu.kanade.presentation.library
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import android.content.res.Configuration
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.layout.Arrangement
@@ -95,36 +105,62 @@ fun LibrarySettingsDialog(
             "Extensions",
         ).toTabTitles(),
     ) { page ->
+        val sectionTitle = when (page) {
+            0 -> "LIBRARY FILTERS"
+            1 -> "SORT ORDER"
+            2 -> "DISPLAY & BADGES"
+            3 -> "TAG FILTERS"
+            else -> "EXTENSION FILTERS"
+        }
+        val sectionAccent = when (page) {
+            0 -> Color(0xFF38BDF8)
+            1 -> Color(0xFFF59E0B)
+            2 -> Color(0xFFA855F7)
+            3 -> Color(0xFFEC4899)
+            else -> Color(0xFF10B981)
+        }
         if (page == 3) {
             Column(
                 modifier = Modifier
-                    .padding(vertical = TabbedDialogPaddings.Vertical),
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
             ) {
-                TagsPage(viewModel = viewModel)
+                LibrarySheetSectionCard(
+                    title = sectionTitle,
+                    accent = sectionAccent,
+                ) {
+                    TagsPage(viewModel = viewModel)
+                }
             }
         } else {
             Column(
                 modifier = Modifier
-                    .padding(vertical = TabbedDialogPaddings.Vertical)
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
                     .verticalScroll(rememberScrollState()),
             ) {
-                when (page) {
-                    0 -> FilterPage(
-                        viewModel = viewModel,
-                    )
-                    1 -> SortPage(
-                        category = category,
-                        viewModel = viewModel,
-                    )
-                    2 -> DisplayPage(
-                        viewModel = viewModel,
-                    )
-                    3 -> TagsPage(
-                        viewModel = viewModel,
-                    )
-                    4 -> ExtensionsPage(
-                        viewModel = viewModel,
-                    )
+                LibrarySheetSectionCard(
+                    title = sectionTitle,
+                    accent = sectionAccent,
+                ) {
+                    when (page) {
+                        0 -> FilterPage(
+                            viewModel = viewModel,
+                        )
+                        1 -> SortPage(
+                            category = category,
+                            viewModel = viewModel,
+                        )
+                        2 -> DisplayPage(
+                            viewModel = viewModel,
+                        )
+                        3 -> TagsPage(
+                            viewModel = viewModel,
+                        )
+                        4 -> ExtensionsPage(
+                            viewModel = viewModel,
+                        )
+                    }
                 }
             }
         }
@@ -1005,6 +1041,57 @@ private fun ColumnScope.ExtensionsPage(
                     },
                 )
             }
+        }
+    }
+}
+
+
+@Composable
+private fun LibrarySheetSectionCard(
+    title: String,
+    accent: Color,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val cardBg = if (isDark) Color(0xFF141823) else MaterialTheme.colorScheme.surface
+    val cardBorder = if (isDark) Color.White.copy(alpha = 0.08f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(horizontal = 4.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(12.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(accent),
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.0.sp,
+                color = accent,
+            )
+        }
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = cardBg,
+            border = BorderStroke(1.dp, cardBorder),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 6.dp),
+                content = content,
+            )
         }
     }
 }

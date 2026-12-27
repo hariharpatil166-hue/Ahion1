@@ -1,5 +1,11 @@
 package eu.kanade.presentation.browse
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.unit.sp
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -163,8 +169,14 @@ private fun ExtensionContent(
     var notLoadedState by remember { mutableStateOf<Extension.NotLoaded?>(null) }
     val installGranted = rememberRequestPackageInstallsPermissionState(initialValue = true)
 
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val screenBg = if (isDark) Color(0xFF0B0C10) else Color(0xFFF3F5F9)
+
     FastScrollLazyColumn(
-        contentPadding = contentPadding + topSmallPaddingValues + PaddingValues(bottom = 84.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(screenBg),
+        contentPadding = contentPadding + topSmallPaddingValues + PaddingValues(bottom = 92.dp),
     ) {
         if (!installGranted && state.installer?.requiresSystemPermission == true &&
             state.items.any { (_, items) -> items.any { it.extension is Extension.Available } }
@@ -355,13 +367,17 @@ private fun ExtensionItem(
         is Extension.JsPlugin -> null
     }
 
-    val cardShape = RoundedCornerShape(14.dp)
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val cardShape = RoundedCornerShape(18.dp)
     Surface(
         shape = cardShape,
-        color = MaterialTheme.colorScheme.surfaceColorAtElevation(2.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        color = if (isDark) Color(0xFF141823) else MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            1.dp,
+            if (isDark) Color.White.copy(alpha = 0.08f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+        ),
         modifier = modifier
-            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .padding(horizontal = 14.dp, vertical = 4.dp)
             .clip(cardShape),
     ) {
         BaseBrowseItem(
@@ -602,29 +618,44 @@ private fun ExtensionHeader(
     modifier: Modifier = Modifier,
     action: @Composable RowScope.() -> Unit = {},
 ) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val accent = if (isDark) Color(0xFF38BDF8) else MaterialTheme.colorScheme.primary
+
     Row(
-        modifier = modifier.padding(horizontal = MaterialTheme.padding.medium, vertical = 4.dp),
+        modifier = modifier.padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(
-            text = text,
+        Box(
             modifier = Modifier
-                .padding(vertical = 6.dp)
+                .width(3.dp)
+                .height(13.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(accent),
+        )
+        Text(
+            text = text.uppercase(),
+            modifier = Modifier
+                .padding(vertical = 4.dp)
                 .weight(1f),
-            style = MaterialTheme.typography.header,
-            color = MaterialTheme.colorScheme.primary,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 1.0.sp,
+            color = accent,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
         if (count != null) {
             Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer,
+                shape = RoundedCornerShape(50),
+                color = accent.copy(alpha = 0.16f),
             ) {
                 Text(
                     text = count.toString(),
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    fontWeight = FontWeight.Bold,
+                    color = accent,
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp),
                 )
             }
         }

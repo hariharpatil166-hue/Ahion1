@@ -1,6 +1,9 @@
 package eu.kanade.presentation.manga.components
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.Surface
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.runtime.Composable
@@ -10,6 +13,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import eu.kanade.presentation.components.AppBar
@@ -72,6 +77,25 @@ fun MangaToolbar(
     val context = LocalContext.current
     val scrollActionsInOverflow by remember { context.appGraph.uiPreferences.mangaScrollActionsInOverflow }
         .collectAsState()
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val rawAlpha = if (isActionMode) 0.96f else backgroundAlphaProvider().coerceIn(0.18f, 0.88f)
+    val glassBg = if (isDark) {
+        Color(0xFF0D1017).copy(alpha = rawAlpha)
+    } else {
+        MaterialTheme.colorScheme.surfaceColorAtElevation(3.dp).copy(alpha = rawAlpha)
+    }
+    val glassBorder = if (isDark) {
+        Color(0xFF38BDF8).copy(alpha = 0.22f * rawAlpha)
+    } else {
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f * rawAlpha)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp),
+        color = glassBg,
+        border = BorderStroke(1.dp, glassBorder),
+        modifier = modifier,
+    ) {
     AppBar(
         titleContent = {
             if (isActionMode) {
@@ -80,10 +104,7 @@ fun MangaToolbar(
                 AppBarTitle(title, modifier = Modifier.alpha(titleAlphaProvider()))
             }
         },
-        modifier = modifier,
-        backgroundColor = MaterialTheme.colorScheme
-            .surfaceColorAtElevation(3.dp)
-            .copy(alpha = if (isActionMode) 1f else backgroundAlphaProvider()),
+        backgroundColor = Color.Transparent,
         navigateUp = navigateUp,
         actions = {
             var downloadExpanded by remember { mutableStateOf(false) }
@@ -305,4 +326,5 @@ fun MangaToolbar(
         isActionMode = isActionMode,
         onCancelActionMode = onCancelActionMode,
     )
+    }
 }

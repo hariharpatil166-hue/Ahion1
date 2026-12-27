@@ -72,6 +72,11 @@ enum class AmbientEffectType(
     AURORA("Northern Aurora", "Flowing emerald & violet light waves", Color(0xFF34D399)),
     STARFALL("Starfall & Meteors", "Twinkling night stars & shooting meteors", Color(0xFF93C5FD)),
     CYBER_RAIN("Cyber Neon", "Falling electric cyan light streaks", Color(0xFF06B6D4)),
+    BLUE_THUNDER("Blue Thunder", "Electric blue arcs converging to center from all sides", Color(0xFF0EA5E9)),
+    VOID_RIFT("Void Rift", "Swirling violet dimensional sparks & rings", Color(0xFFA855F7)),
+    GOLDEN_DUST("Golden Dust", "Shimmering luxury gold bokeh & stardust", Color(0xFFFBBF24)),
+    BLOOD_MOON("Crimson Eclipse", "Dark crimson mist & rising red ash", Color(0xFFDC2626)),
+    FROST_SHARDS("Frost Crystals", "Icy cyan crystal glints & freezing mist", Color(0xFF67E8F9)),
 }
 
 enum class EffectIntensity(val label: String, val multiplier: Float) {
@@ -251,6 +256,11 @@ fun AmbientEffectsOverlay(
             AmbientEffectType.FIREFLIES -> 34
             AmbientEffectType.STARFALL -> 64
             AmbientEffectType.CYBER_RAIN -> 52
+            AmbientEffectType.BLUE_THUNDER -> 42
+            AmbientEffectType.VOID_RIFT -> 48
+            AmbientEffectType.GOLDEN_DUST -> 50
+            AmbientEffectType.BLOOD_MOON -> 54
+            AmbientEffectType.FROST_SHARDS -> 46
             AmbientEffectType.AURORA -> 12
             AmbientEffectType.NONE -> 0
         }
@@ -299,6 +309,11 @@ fun AmbientEffectsOverlay(
             AmbientEffectType.AURORA -> drawAurora(timeSec, mult)
             AmbientEffectType.STARFALL -> drawStarfall(seeds, timeSec, mult)
             AmbientEffectType.CYBER_RAIN -> drawCyberRain(seeds, timeSec, mult)
+            AmbientEffectType.BLUE_THUNDER -> drawBlueThunderConverge(seeds, timeSec, mult)
+            AmbientEffectType.VOID_RIFT -> drawVoidRift(seeds, timeSec, mult)
+            AmbientEffectType.GOLDEN_DUST -> drawGoldenDust(seeds, timeSec, mult)
+            AmbientEffectType.BLOOD_MOON -> drawBloodMoon(seeds, timeSec, mult)
+            AmbientEffectType.FROST_SHARDS -> drawFrostShards(seeds, timeSec, mult)
             AmbientEffectType.NONE -> Unit
         }
     }
@@ -622,6 +637,279 @@ private fun DrawScope.drawCyberRain(
             start = Offset(x, y - len),
             end = Offset(x, y),
             strokeWidth = 2.0f + p.size * 1.2f,
+            cap = StrokeCap.Round,
+        )
+    }
+}
+
+
+private fun DrawScope.drawBlueThunderConverge(
+    seeds: List<ParticleSeed>,
+    t: Float,
+    mult: Float,
+) {
+    val w = size.width
+    val h = size.height
+    val cx = w * 0.5f
+    val cy = h * 0.5f
+    val maxR = kotlin.math.hypot(cx.toDouble(), cy.toDouble()).toFloat()
+
+    // Pulsing electric blue energy core at center
+    val corePulse = 0.55f + 0.45f * sin(t * 5.2f)
+    val coreAlpha = (0.16f * corePulse * mult).coerceIn(0.05f, 0.34f)
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(
+                Color(0xFFE0F2FE).copy(alpha = coreAlpha * 1.3f),
+                Color(0xFF38BDF8).copy(alpha = coreAlpha),
+                Color(0xFF0284C7).copy(alpha = coreAlpha * 0.45f),
+                Color.Transparent,
+            ),
+            center = Offset(cx, cy),
+            radius = maxR * 0.34f,
+        ),
+        radius = maxR * 0.34f,
+        center = Offset(cx, cy),
+    )
+
+    // Expanding electric shockwave ring from center
+    val ringProgress = (t * 0.65f) % 1.0f
+    val ringAlpha = (1f - ringProgress) * 0.24f * mult.coerceAtMost(1.25f)
+    if (ringAlpha > 0.01f) {
+        drawCircle(
+            color = Color(0xFF38BDF8).copy(alpha = ringAlpha.coerceAtMost(0.35f)),
+            radius = maxR * 0.08f + ringProgress * maxR * 0.42f,
+            center = Offset(cx, cy),
+            style = Stroke(width = 2.5f),
+        )
+    }
+
+    // 8 lightning bolts converging inward from all 4 sides & 4 corners toward center
+    val boltCount = 8
+    val tick = (t * 7.5f).toInt()
+    for (b in 0 until boltCount) {
+        val cycle = 1.7f + (b % 3) * 0.45f
+        val localPhase = (t + b * 0.37f) % cycle
+        if (localPhase > 0.52f) continue
+        val intensityFactor = sin((localPhase / 0.52f) * PI.toFloat()).coerceIn(0f, 1f)
+        val alpha = (0.35f + intensityFactor * 0.55f) * mult.coerceAtMost(1.25f)
+
+        val rng = Random(tick * 97 + b * 131 + 17)
+        val start = when (b % 8) {
+            0 -> Offset(w * (0.25f + rng.nextFloat() * 0.5f), 0f)
+            1 -> Offset(w * (0.25f + rng.nextFloat() * 0.5f), h)
+            2 -> Offset(0f, h * (0.25f + rng.nextFloat() * 0.5f))
+            3 -> Offset(w, h * (0.25f + rng.nextFloat() * 0.5f))
+            4 -> Offset(0f, 0f)
+            5 -> Offset(w, 0f)
+            6 -> Offset(0f, h)
+            else -> Offset(w, h)
+        }
+
+        val segments = 8
+        val dx = cx - start.x
+        val dy = cy - start.y
+        val len = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat().coerceAtLeast(1f)
+        val perpX = -dy / len
+        val perpY = dx / len
+
+        val path = Path().apply { moveTo(start.x, start.y) }
+        for (s in 1 until segments) {
+            val f = s.toFloat() / segments
+            val jitter = (rng.nextFloat() - 0.5f) * 58f * (1f - f * 0.55f)
+            val px = start.x + dx * f + perpX * jitter
+            val py = start.y + dy * f + perpY * jitter
+            path.lineTo(px, py)
+        }
+        path.lineTo(cx, cy)
+
+        drawPath(
+            path = path,
+            color = Color(0xFF0EA5E9).copy(alpha = (alpha * 0.40f).coerceIn(0f, 0.55f)),
+            style = Stroke(width = 10f, cap = StrokeCap.Round),
+        )
+        drawPath(
+            path = path,
+            color = Color(0xFF38BDF8).copy(alpha = (alpha * 0.78f).coerceIn(0f, 0.85f)),
+            style = Stroke(width = 4.2f, cap = StrokeCap.Round),
+        )
+        drawPath(
+            path = path,
+            color = Color(0xFFE0F2FE).copy(alpha = alpha.coerceIn(0f, 0.95f)),
+            style = Stroke(width = 1.8f, cap = StrokeCap.Round),
+        )
+    }
+
+    // Inward-rushing blue sparks converging toward the center
+    val sparkCount = (seeds.size * mult.coerceAtMost(1.25f)).toInt().coerceAtMost(seeds.size)
+    for (i in 0 until sparkCount) {
+        val p = seeds[i]
+        val angle = p.phase + t * 0.15f * p.drift
+        val distFrac = 1f - ((p.y + t * (0.32f + p.speed * 0.35f)) % 1f)
+        val r = distFrac * maxR
+        val x = cx + cos(angle) * r
+        val y = cy + sin(angle) * r
+        val a = (sin(distFrac * PI.toFloat()).coerceIn(0f, 1f) * p.alpha * 0.75f * mult).coerceIn(0f, 0.9f)
+        drawCircle(
+            color = Color(0xFF38BDF8).copy(alpha = a * 0.35f),
+            radius = (3f + p.size * 3.5f),
+            center = Offset(x, y),
+        )
+        drawCircle(
+            color = Color(0xFFE0F2FE).copy(alpha = a),
+            radius = (1.3f + p.size * 1.4f),
+            center = Offset(x, y),
+        )
+    }
+}
+
+private fun DrawScope.drawVoidRift(
+    seeds: List<ParticleSeed>,
+    t: Float,
+    mult: Float,
+) {
+    val w = size.width
+    val h = size.height
+    val cx = w * 0.5f
+    val cy = h * 0.45f
+    val maxR = kotlin.math.min(w, h) * 0.55f
+
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(
+                Color(0xFF7C3AED).copy(alpha = (0.16f * mult).coerceAtMost(0.28f)),
+                Color(0xFF4C1D95).copy(alpha = (0.08f * mult).coerceAtMost(0.16f)),
+                Color.Transparent,
+            ),
+            center = Offset(cx, cy),
+            radius = maxR,
+        ),
+        radius = maxR,
+        center = Offset(cx, cy),
+    )
+
+    val count = (seeds.size * mult.coerceAtMost(1.3f)).toInt().coerceAtMost(seeds.size)
+    for (i in 0 until count) {
+        val p = seeds[i]
+        val spiralAngle = p.phase + t * (0.55f + p.speed * 0.45f)
+        val radius = ((p.y + t * 0.08f) % 1f) * maxR * 1.35f
+        val x = cx + cos(spiralAngle) * radius
+        val y = cy + sin(spiralAngle) * radius
+        val col = if (i % 3 == 0) Color(0xFFE879F9) else Color(0xFFA855F7)
+        val a = (0.22f + p.alpha * 0.45f) * mult.coerceAtMost(1.25f)
+        drawCircle(
+            color = col.copy(alpha = a.coerceIn(0.05f, 0.8f)),
+            radius = 1.8f + p.size * 2.5f,
+            center = Offset(x, y),
+        )
+    }
+}
+
+private fun DrawScope.drawGoldenDust(
+    seeds: List<ParticleSeed>,
+    t: Float,
+    mult: Float,
+) {
+    val w = size.width
+    val h = size.height
+    val count = (seeds.size * mult.coerceAtMost(1.3f)).toInt().coerceAtMost(seeds.size)
+    for (i in 0 until count) {
+        val p = seeds[i]
+        val yFrac = (p.y - t * (0.04f + p.speed * 0.05f)) % 1.0f
+        val y = ((yFrac + 1f) % 1f) * h
+        val x = ((p.x * w + sin(t * 0.9f + p.phase) * 30f) % w + w) % w
+        val shimmer = 0.35f + 0.65f * ((sin(t * (2.2f + p.speed) + p.phase) + 1f) * 0.5f)
+        val a = (shimmer * p.alpha * 0.65f * mult).coerceIn(0.04f, 0.82f)
+        val r = 2.0f + p.size * 3.8f
+        val col = if (i % 2 == 0) Color(0xFFFDE68A) else Color(0xFFF59E0B)
+
+        drawCircle(
+            color = col.copy(alpha = a * 0.22f),
+            radius = r * 2.8f,
+            center = Offset(x, y),
+        )
+        drawCircle(
+            color = col.copy(alpha = a),
+            radius = r,
+            center = Offset(x, y),
+        )
+    }
+}
+
+private fun DrawScope.drawBloodMoon(
+    seeds: List<ParticleSeed>,
+    t: Float,
+    mult: Float,
+) {
+    val w = size.width
+    val h = size.height
+    val pulse = 0.09f + 0.03f * sin(t * 1.8f)
+    drawRect(
+        brush = Brush.verticalGradient(
+            0f to Color(0xFF991B1B).copy(alpha = (pulse * mult).coerceAtMost(0.22f)),
+            0.45f to Color.Transparent,
+            1f to Color(0xFF7F1D1D).copy(alpha = (pulse * 1.1f * mult).coerceAtMost(0.24f)),
+        ),
+    )
+
+    val count = (seeds.size * mult.coerceAtMost(1.3f)).toInt().coerceAtMost(seeds.size)
+    for (i in 0 until count) {
+        val p = seeds[i]
+        val prog = (p.y + t * (0.08f + p.speed * 0.12f)) % 1f
+        val y = h * (1.05f - prog * 1.1f)
+        val x = ((p.x * w + sin(t * 1.6f + p.phase) * 34f) % w + w) % w
+        val a = (sin(prog * PI.toFloat()).coerceIn(0f, 1f) * p.alpha * 0.72f * mult).coerceIn(0f, 0.88f)
+        val col = if (i % 3 == 0) Color(0xFFF87171) else Color(0xFFDC2626)
+        drawCircle(
+            color = col.copy(alpha = a * 0.3f),
+            radius = (2.5f + p.size * 3.2f) * 2.2f,
+            center = Offset(x, y),
+        )
+        drawCircle(
+            color = col.copy(alpha = a),
+            radius = 2.0f + p.size * 2.4f,
+            center = Offset(x, y),
+        )
+    }
+}
+
+private fun DrawScope.drawFrostShards(
+    seeds: List<ParticleSeed>,
+    t: Float,
+    mult: Float,
+) {
+    val w = size.width
+    val h = size.height
+    drawRect(
+        brush = Brush.verticalGradient(
+            0f to Color(0xFF06B6D4).copy(alpha = (0.08f * mult).coerceAtMost(0.16f)),
+            0.3f to Color.Transparent,
+            0.8f to Color.Transparent,
+            1f to Color(0xFF38BDF8).copy(alpha = (0.08f * mult).coerceAtMost(0.16f)),
+        ),
+    )
+
+    val count = (seeds.size * mult.coerceAtMost(1.3f)).toInt().coerceAtMost(seeds.size)
+    for (i in 0 until count) {
+        val p = seeds[i]
+        val y = ((p.y + t * (0.05f + p.speed * 0.08f)) % 1.08f - 0.04f) * h
+        val x = ((p.x * w + sin(t * 1.1f + p.phase) * 20f) % w + w) % w
+        val twinkle = 0.3f + 0.7f * ((sin(t * 3.2f + p.phase) + 1f) * 0.5f)
+        val a = (twinkle * p.alpha * 0.72f * mult).coerceIn(0.05f, 0.88f)
+        val s = 4f + p.size * 5f
+        val col = if (i % 2 == 0) Color(0xFFCFFAFE) else Color(0xFF67E8F9)
+        drawLine(
+            color = col.copy(alpha = a),
+            start = Offset(x - s, y),
+            end = Offset(x + s, y),
+            strokeWidth = 1.6f,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color = col.copy(alpha = a),
+            start = Offset(x, y - s),
+            end = Offset(x, y + s),
+            strokeWidth = 1.6f,
             cap = StrokeCap.Round,
         )
     }

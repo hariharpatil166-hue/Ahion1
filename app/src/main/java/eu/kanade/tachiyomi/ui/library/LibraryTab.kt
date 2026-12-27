@@ -201,6 +201,7 @@ data object LibraryTab : Tab {
             onToggleRankedOnly = viewModel::toggleRankedOnly,
             onOpenNavBarStyle = HomeScreen::openNavBarStyleDialog,
         ) {
+            Box(modifier = Modifier.fillMaxSize()) {
             Scaffold(
                 topBar = { scrollBehavior ->
                     val title = state.getToolbarTitle(
@@ -312,7 +313,6 @@ data object LibraryTab : Tab {
             },
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         ) { contentPadding ->
-            Box(modifier = Modifier.fillMaxSize()) {
             when {
                 state.isLoading -> {
                     LoadingScreen(Modifier.padding(contentPadding))
@@ -342,6 +342,8 @@ data object LibraryTab : Tab {
                     CinematicLibraryHub(
                         allLibraryManga = state.hubLibraryManga,
                         libraries = state.visibleLibraries,
+                        allCategories = state.allTypeCategories,
+                        libraryCategoryIds = state.libraryCategoryIds,
                         activeLibraryId = state.activeLibrary,
                         entryRanks = state.entryRanks,
                         genreBlendEnabled = genreBlendEnabled,
@@ -359,6 +361,7 @@ data object LibraryTab : Tab {
                                 }
                             }
                         },
+                        onSelectLibrary = viewModel::switchLibrary,
                         onSeeAllLibrary = { libId ->
                             viewModel.switchLibrary(libId)
                             CinematicUiStore.setCinematicHubEnabled(context, false)
@@ -427,14 +430,13 @@ data object LibraryTab : Tab {
                     )
                 }
             }
+        }
             AmbientEffectsOverlay(
                 effect = activeAmbientEffect,
                 intensity = effectIntensity,
                 modifier = Modifier.fillMaxSize(),
             )
             }
-        }
-
         }
 
         val onDismissRequest = viewModel::closeDialog

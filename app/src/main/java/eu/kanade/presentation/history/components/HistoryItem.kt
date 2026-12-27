@@ -14,7 +14,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.PreviewLightDark
@@ -54,7 +58,9 @@ fun HistoryItem(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         MangaCover.Book(
-            modifier = Modifier.fillMaxHeight(),
+            modifier = Modifier
+                .fillMaxHeight()
+                .clip(RoundedCornerShape(10.dp)),
             data = history.coverData,
             onClick = onClickCover,
         )
@@ -98,7 +104,12 @@ fun HistoryItem(
                     readAt + progressSuffix
                 },
                 modifier = Modifier.padding(top = 4.dp),
-                style = textStyle,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
+                    Color(0xFF7DD3FC)
+                } else {
+                    Color(0xFF0284C7)
+                },
             )
         }
 
