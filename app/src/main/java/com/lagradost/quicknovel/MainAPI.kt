@@ -227,7 +227,7 @@ fun stripHtml(
 }
 
 fun String.getTextClean(): String {
-    return this.replace("\u00A0", " ").replace(Regex("\s+"), " ").trim()
+    return this.replace("\u00A0", " ").replace(Regex("\\s+"), " ").trim()
 }
 
 fun logError(throwable: Throwable) {
