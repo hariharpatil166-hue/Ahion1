@@ -487,7 +487,7 @@ internal fun FilteredLibraryDrawer(
             selected = libEffects[activeLibrary] ?: AmbientEffectType.NONE,
             allowInherit = false,
             onSelect = { chosen ->
-                AmbientEffectStore.setLibraryEffect(context, activeLibrary, chosen)
+                AmbientEffectStore.setLibraryEffect(context, activeLibrary, chosen ?: AmbientEffectType.NONE)
             },
             onDismiss = { showLibraryEffectDialog = false },
         )
