@@ -35,7 +35,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -96,6 +102,8 @@ import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.base.activity.BaseActivity
 import eu.kanade.tachiyomi.ui.main.MainActivity
+import eu.kanade.tachiyomi.ui.theme.CinematicUiStore
+import eu.kanade.tachiyomi.ui.theme.GenreColorPalette
 import eu.kanade.tachiyomi.ui.reader.ReaderViewModel.SetAsCoverResult.AddToLibraryFirst
 import eu.kanade.tachiyomi.ui.reader.ReaderViewModel.SetAsCoverResult.Error
 import eu.kanade.tachiyomi.ui.reader.ReaderViewModel.SetAsCoverResult.Success
@@ -283,6 +291,7 @@ class ReaderActivity : BaseActivity() {
 
         binding = ReaderActivityBinding.inflate(layoutInflater)
         setContentView(binding.root)
+
         binding.setComposeOverlay()
 
         ContextCompat.registerReceiver(
@@ -303,6 +312,7 @@ class ReaderActivity : BaseActivity() {
             Notifications.ID_NEW_CHAPTERS,
         )
 
+        CinematicUiStore.ensureLoaded(this)
         config = ReaderConfig()
         setMenuVisibility(viewModel.state.value.menuVisible)
 
@@ -530,6 +540,38 @@ class ReaderActivity : BaseActivity() {
                 onTopBarHeight = onTopBarHeight,
                 onBottomBarHeight = onBottomBarHeight,
             )
+
+            val genreBlendEnabled by CinematicUiStore.genreBlendEnabled.collectAsState()
+            if (state.menuVisible && !state.manga?.genre.isNullOrEmpty()) {
+                val topOffset = with(density) { menuTopBarPx.intValue.toDp() }
+                val accent = remember(state.manga?.genre) { GenreColorPalette.primaryAccent(state.manga?.genre) }
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (genreBlendEnabled) {
+                        GenreColorPalette.ObsidianGlass
+                    } else {
+                        ComposeColor(0xB3000000)
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (genreBlendEnabled) accent.copy(alpha = 0.75f) else ComposeColor.White.copy(alpha = 0.25f),
+                    ),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = topOffset + 8.dp, end = 12.dp)
+                        .clip(RoundedCornerShape(50))
+                        .clickable {
+                            CinematicUiStore.setGenreBlendEnabled(this@ReaderActivity, !genreBlendEnabled)
+                        },
+                ) {
+                    Text(
+                        text = if (genreBlendEnabled) "Genre Blend: ON" else "Genre Blend: OFF",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ComposeColor.White,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+            }
 
             if (isNovelMode && !state.menuVisible && novelStatusBarEnabled) {
                 val chapter = state.novelVisibleChapter ?: state.currentChapter?.chapter
@@ -2159,9 +2201,24 @@ class ReaderActivity : BaseActivity() {
          * Initializes the reader subscriptions.
          */
         init {
-            readerPreferences.readerTheme.changes()
-                .onEach { theme ->
-                    binding.readerContainer.setBackgroundColor(baseContext.readerBackgroundColor(theme))
+            combine(
+                readerPreferences.readerTheme.changes(),
+                viewModel.state.map { it.manga?.genre }.distinctUntilChanged(),
+                CinematicUiStore.genreBlendEnabled,
+                ::Triple,
+            )
+                .onEach { (theme, genres, blendEnabled) ->
+                    val baseColor = baseContext.readerBackgroundColor(theme)
+                    if (blendEnabled && !genres.isNullOrEmpty()) {
+                        binding.readerContainer.background = GenreColorPalette.createAndroidBackgroundDrawable(
+                            genres = genres,
+                            baseColorArgb = baseColor,
+                            blendAlpha = 0.28f,
+                        )
+                    } else {
+                        binding.readerContainer.setBackgroundColor(baseColor)
+                    }
+                    (viewModel.state.value.viewer as? NovelViewer)?.applyBackgroundColor()
                 }
                 .launchIn(lifecycleScope)
 
