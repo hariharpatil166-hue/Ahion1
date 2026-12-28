@@ -27,9 +27,5 @@
         android:id="@+id/compose_overlay"
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
-<eu.kanade.tachiyomi.ui.reader.ReaderCombinedOverlayView
-    android:id="@+id/reader_combined_overlay"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent" />
-    
+
 </FrameLayout>
