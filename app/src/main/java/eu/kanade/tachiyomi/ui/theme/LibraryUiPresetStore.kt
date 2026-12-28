@@ -16,8 +16,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.TextUnitType
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.isSp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -641,13 +641,13 @@ private fun scaleTextStyle(
     fallbackLineHeightSp: Float,
 ): TextStyle {
     val newLineHeight: TextUnit = if (lineHeightScale != 1f) {
-        val base = if (style.lineHeight.isSp) style.lineHeight.value else fallbackLineHeightSp
+        val base = if (style.lineHeight.type == TextUnitType.Sp) style.lineHeight.value else fallbackLineHeightSp
         (base * lineHeightScale).sp
     } else {
         style.lineHeight
     }
     val newLetterSpacing: TextUnit = if (letterSpacingDeltaSp != 0f) {
-        val base = if (style.letterSpacing.isSp) style.letterSpacing.value else 0f
+        val base = if (style.letterSpacing.type == TextUnitType.Sp) style.letterSpacing.value else 0f
         (base + letterSpacingDeltaSp).sp
     } else {
         style.letterSpacing
