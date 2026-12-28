@@ -1,6 +1,11 @@
-name: Build Scorpion APK
+name: Build & Release Scorpion APK
 
 on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
   workflow_dispatch:
     inputs:
       build_type:
@@ -12,13 +17,19 @@ on:
           - nightly
           - debug
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
-    name: Build APK
+    name: Build & Release APK
     runs-on: ubuntu-latest
+    env:
+      BUILD_TYPE: ${{ inputs.build_type || 'nightly' }}
 
     steps:
       - name: Checkout repository
@@ -38,19 +49,42 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Auto-increment app version
+      - name: Auto-increment app version and resolve release tag
         run: |
           GRADLE_FILE="app/build.gradle.kts"
           [ -f "$GRADLE_FILE" ] || GRADLE_FILE="app/build.gradle"
+
           NEW_CODE=$((10000 + ${{ github.run_number }}))
-          NEW_NAME="1.0.${{ github.run_number }}"
+
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            RELEASE_TAG="${{ github.ref_name }}"
+            NEW_NAME="${RELEASE_TAG#v}"
+            IS_PRERELEASE="false"
+          elif [ "$BUILD_TYPE" = "debug" ]; then
+            NEW_NAME="1.0.${{ github.run_number }}-debug"
+            RELEASE_TAG="v${NEW_NAME}"
+            IS_PRERELEASE="true"
+          else
+            NEW_NAME="1.0.${{ github.run_number }}"
+            RELEASE_TAG="v${NEW_NAME}"
+            IS_PRERELEASE="false"
+          fi
+
           sed -i -E "s/(versionCode[[:space:]]*=*[[:space:]]*)[0-9]+/\1$NEW_CODE/" "$GRADLE_FILE"
           sed -i -E "s/(versionName[[:space:]]*=*[[:space:]]*\")[^\"]+(\")/\1$NEW_NAME\2/" "$GRADLE_FILE"
-          echo "Updated $GRADLE_FILE -> versionCode=$NEW_CODE, versionName=$NEW_NAME"
+
+          {
+            echo "NEW_CODE=$NEW_CODE"
+            echo "NEW_NAME=$NEW_NAME"
+            echo "RELEASE_TAG=$RELEASE_TAG"
+            echo "IS_PRERELEASE=$IS_PRERELEASE"
+          } >> "$GITHUB_ENV"
+
+          echo "Updated $GRADLE_FILE -> versionCode=$NEW_CODE, versionName=$NEW_NAME, tag=$RELEASE_TAG (prerelease=$IS_PRERELEASE)"
 
       - name: Build APK
         run: |
-          if [ "${{ inputs.build_type }}" = "debug" ]; then
+          if [ "$BUILD_TYPE" = "debug" ]; then
             ./gradlew assembleDebug --stacktrace
           else
             ./gradlew assembleNightly -Penable-updater --stacktrace
@@ -71,7 +105,7 @@ jobs:
           fi
 
           KEYSTORE="$RUNNER_TEMP/release.jks"
-          echo "$SIGNING_KEY" | base64 -d > "$KEYSTORE"
+          printf '%s' "$SIGNING_KEY" | tr -d '[:space:]' | base64 -d > "$KEYSTORE"
 
           while IFS= read -r apk; do
             base=$(basename "$apk")
@@ -86,11 +120,25 @@ jobs:
               "$apk"
           done < <(find app/build/outputs/apk -name "*.apk" -type f)
 
+          rm -f "$KEYSTORE"
           ls -lh out-apks
 
-      - name: Upload APK artifact
+      - name: Upload APK artifact (backup)
         uses: actions/upload-artifact@v7
         with:
-          name: scorpion-${{ inputs.build_type }}-apk
+          name: scorpion-${{ env.BUILD_TYPE }}-apk
           path: out-apks/*.apk
           if-no-files-found: error
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          target_commitish: ${{ github.sha }}
+          name: Scorpion ${{ env.RELEASE_TAG }}
+          draft: false
+          prerelease: ${{ env.IS_PRERELEASE }}
+          make_latest: ${{ env.IS_PRERELEASE == 'true' && 'false' || 'true' }}
+          generate_release_notes: true
+          files: out-apks/*.apk
+          fail_on_unmatched_files: true

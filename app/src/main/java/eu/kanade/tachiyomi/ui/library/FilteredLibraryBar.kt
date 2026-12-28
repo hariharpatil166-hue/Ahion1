@@ -7,7 +7,11 @@ import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import eu.kanade.tachiyomi.ui.theme.LibraryTopBarStyle
+import eu.kanade.presentation.library.components.LibraryPresetPickerDialog
 import eu.kanade.tachiyomi.ui.theme.LibraryUiExtrasStore
+import eu.kanade.tachiyomi.ui.theme.LibraryUiPreset
+import eu.kanade.tachiyomi.ui.theme.LibraryUiPresetStore
+import tachiyomi.domain.library.service.LibraryPreferences
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -19,6 +23,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -152,15 +157,25 @@ internal fun FilteredLibraryDrawer(
     onToggleSortByRank: () -> Unit,
     onToggleRankedOnly: () -> Unit,
     onOpenNavBarStyle: () -> Unit = {},
+    presetLibraryPreferences: LibraryPreferences? = null,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    LaunchedEffect(Unit) { AmbientEffectStore.ensureLoaded(context) }
+    LaunchedEffect(Unit) {
+        AmbientEffectStore.ensureLoaded(context)
+        LibraryUiExtrasStore.ensureLoaded(context)
+        LibraryUiPresetStore.ensureLoaded(context)
+    }
 
     val libEffects by AmbientEffectStore.libraryEffects.collectAsState()
     val catEffects by AmbientEffectStore.categoryEffects.collectAsState()
     val effectIntensity by AmbientEffectStore.intensity.collectAsState()
+    val topBarStyle by LibraryUiExtrasStore.topBarStyle.collectAsState()
+    val coverBordersEnabled by LibraryUiExtrasStore.coverBorderEffectsEnabled.collectAsState()
+    val globalPreset by LibraryUiPresetStore.globalPreset.collectAsState()
+    val categoryPresets by LibraryUiPresetStore.categoryPresets.collectAsState()
+    val showQuickBar by LibraryUiPresetStore.showQuickBar.collectAsState()
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var renamingLibrary by remember { mutableStateOf<LibraryViewModel.CustomLibrary?>(null) }
@@ -175,6 +190,25 @@ internal fun FilteredLibraryDrawer(
     var showLibraryEffectDialog by remember { mutableStateOf(false) }
     var categoryEffectTarget by remember { mutableStateOf<Category?>(null) }
     var showCategoryEffectChooser by remember { mutableStateOf(false) }
+    var showPresetPickerDialog by remember { mutableStateOf(false) }
+    var showTopBarStyleDialog by remember { mutableStateOf(false) }
+
+    val activeCatObj = remember(allCategories, activeCategoryId) {
+        activeCategoryId?.let { id -> allCategories.firstOrNull { it.id == id } }
+    }
+    val effectiveGlobalPreset = when {
+        cinematicHubEnabled -> LibraryUiPreset.CINEMATIC_HUB
+        globalPreset.isFullHub -> LibraryUiPreset.CLASSIC
+        else -> globalPreset
+    }
+    val activeResolvedPreset = remember(activeCategoryId, effectiveGlobalPreset, categoryPresets) {
+        LibraryUiPresetStore.resolveForCategory(
+            categoryId = activeCategoryId,
+            global = effectiveGlobalPreset,
+            overrides = categoryPresets,
+        )
+    }
+    val activePresetHasCatOverride = activeCategoryId?.let { categoryPresets.containsKey(it) } == true
 
     val activeLibObj = libraries.firstOrNull { it.id == activeLibrary }
     val activeLibLabel = activeLibObj?.name ?: "Library"
@@ -270,6 +304,42 @@ internal fun FilteredLibraryDrawer(
                         }
                     }
 
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(cardBg)
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        listOf("Libraries", "UI & Effects").forEachIndexed { idx, label ->
+                            val isTabSelected = selectedTab == idx
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (isTabSelected) accentBlue.copy(alpha = 0.20f) else Color.Transparent,
+                                border = if (isTabSelected) BorderStroke(1.dp, accentBlue.copy(alpha = 0.55f)) else null,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { selectedTab = idx },
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (isTabSelected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isTabSelected) accentBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     Spacer(Modifier.height(6.dp))
 
                     Column(
@@ -280,6 +350,7 @@ internal fun FilteredLibraryDrawer(
                             .padding(bottom = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
+                        if (selectedTab == 0) {
                                 libraries.forEach { lib ->
                                     val isSelected = crossLibraryCategoryId == null && activeLibrary == lib.id
                                     val libEffect = libEffects[lib.id]
@@ -469,6 +540,192 @@ internal fun FilteredLibraryDrawer(
                                         )
                                     }
                                 }
+
+                                DrawerSectionCard(
+                                    title = "QUICK FILTERS",
+                                    cardBg = cardBg,
+                                    cardBorder = cardBorder,
+                                    accentColor = accentBlue,
+                                ) {
+                                    DrawerActionRow(
+                                        icon = Icons.Outlined.Category,
+                                        title = "Category Across Libraries",
+                                        subtitle = activeCrossCatName ?: "Off (Active library only)",
+                                        tint = accentBlue,
+                                        onClick = { showCrossCategoryDialog = true },
+                                    )
+                                    HorizontalDivider(color = cardBorder)
+                                    DrawerActionRow(
+                                        icon = Icons.Outlined.Flag,
+                                        title = "Filter by Status",
+                                        subtitle = statusFilter?.let { statusLabel(it) } ?: "All statuses",
+                                        tint = accentBlue,
+                                        onClick = { showStatusFilterDialog = true },
+                                    )
+                                    HorizontalDivider(color = cardBorder)
+                                    DrawerSwitchRow(
+                                        title = "Sort by Rank",
+                                        subtitle = if (rankedCount > 0) "$rankedCount ranked entries" else "Prioritize ranked titles",
+                                        checked = sortByRank,
+                                        onToggle = onToggleSortByRank,
+                                    )
+                                    HorizontalDivider(color = cardBorder)
+                                    DrawerSwitchRow(
+                                        title = "Ranked Only",
+                                        subtitle = "Hide entries without a rank",
+                                        checked = rankedOnly,
+                                        onToggle = onToggleRankedOnly,
+                                    )
+                                }
+                        } else {
+                            val activeLibEffect = libEffects[activeLibrary] ?: AmbientEffectType.NONE
+                            val activeCatEffect = activeCategoryId?.let { catEffects[it] }
+                            val presetSubtitle = when {
+                                cinematicHubEnabled -> "Cinematic Media Hub"
+                                activePresetHasCatOverride -> "${activeResolvedPreset.displayName} (Cat)"
+                                else -> activeResolvedPreset.displayName
+                            }
+                            val presetDot = if (cinematicHubEnabled) {
+                                LibraryUiPreset.CINEMATIC_HUB.spec.primary
+                            } else {
+                                activeResolvedPreset.spec.primary
+                            }
+
+                            DrawerSectionCard(
+                                title = "UI & LAYOUT",
+                                cardBg = cardBg,
+                                cardBorder = cardBorder,
+                                accentColor = accentBlue,
+                            ) {
+                                DrawerEffectRow(
+                                    title = "Library UI Presets",
+                                    subtitle = presetSubtitle,
+                                    dotColor = presetDot,
+                                    onClick = { showPresetPickerDialog = true },
+                                )
+                                HorizontalDivider(color = cardBorder)
+                                DrawerSwitchRow(
+                                    title = "Cinematic Media Hub",
+                                    subtitle = "Showcase home & spotlight rows",
+                                    checked = cinematicHubEnabled,
+                                    onToggle = onToggleCinematicHub,
+                                )
+                                HorizontalDivider(color = cardBorder)
+                                DrawerSwitchRow(
+                                    title = "Genre Blend",
+                                    subtitle = "Tint backdrops using entry genres",
+                                    checked = genreBlendEnabled,
+                                    onToggle = onToggleGenreBlend,
+                                )
+                                HorizontalDivider(color = cardBorder)
+                                DrawerSwitchRow(
+                                    title = "Quick Preset Bar",
+                                    subtitle = "One-tap preset strip inside library",
+                                    checked = showQuickBar,
+                                    onToggle = { LibraryUiPresetStore.setShowQuickBar(context, !showQuickBar) },
+                                )
+                                HorizontalDivider(color = cardBorder)
+                                DrawerActionRow(
+                                    icon = Icons.Outlined.FilterList,
+                                    title = "Top Bar Style",
+                                    subtitle = topBarStyle.label,
+                                    tint = accentBlue,
+                                    onClick = { showTopBarStyleDialog = true },
+                                )
+                                HorizontalDivider(color = cardBorder)
+                                DrawerSwitchRow(
+                                    title = "Cover Border Effects",
+                                    subtitle = "Animated glow perimeter on cards",
+                                    checked = coverBordersEnabled,
+                                    onToggle = {
+                                        LibraryUiExtrasStore.setCoverBorderEffectsEnabled(context, !coverBordersEnabled)
+                                    },
+                                )
+                                HorizontalDivider(color = cardBorder)
+                                DrawerActionRow(
+                                    icon = Icons.Outlined.Edit,
+                                    title = "Navigation Bar Style",
+                                    subtitle = "Customize bottom / floating nav bar",
+                                    tint = accentBlue,
+                                    onClick = {
+                                        scope.launch { drawerState.close() }
+                                        onOpenNavBarStyle()
+                                    },
+                                )
+                            }
+
+                            DrawerSectionCard(
+                                title = "AMBIENT EFFECTS",
+                                cardBg = cardBg,
+                                cardBorder = cardBorder,
+                                accentColor = activeLibEffect.accentColor,
+                            ) {
+                                DrawerEffectRow(
+                                    title = "$activeLibLabel Effect",
+                                    subtitle = activeLibEffect.label,
+                                    dotColor = activeLibEffect.accentColor,
+                                    onClick = { showLibraryEffectDialog = true },
+                                )
+                                HorizontalDivider(color = cardBorder)
+                                val catEffectSubtitle = when {
+                                    activeCatEffect != null -> "$activeCatLabel: ${activeCatEffect.label}"
+                                    catEffects.isNotEmpty() -> "${catEffects.size} customized"
+                                    else -> "Inherit from library"
+                                }
+                                DrawerEffectRow(
+                                    title = "Category Effects",
+                                    subtitle = catEffectSubtitle,
+                                    dotColor = activeCatEffect?.accentColor ?: Color(0xFF94A3B8),
+                                    onClick = { showCategoryEffectChooser = true },
+                                )
+                                HorizontalDivider(color = cardBorder)
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = "Effect Intensity",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        EffectIntensity.entries.forEach { level ->
+                                            val active = effectIntensity == level
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = if (active) accentBlue.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                                border = BorderStroke(
+                                                    width = 1.dp,
+                                                    color = if (active) accentBlue.copy(alpha = 0.7f) else Color.Transparent,
+                                                ),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .clickable { AmbientEffectStore.setIntensity(context, level) },
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier.padding(vertical = 8.dp),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Text(
+                                                        text = level.label,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                                        color = if (active) accentBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -478,6 +735,77 @@ internal fun FilteredLibraryDrawer(
 
     BackHandler(enabled = drawerState.isOpen) {
         scope.launch { drawerState.close() }
+    }
+
+    if (showPresetPickerDialog) {
+        LibraryPresetPickerDialog(
+            onDismissRequest = { showPresetPickerDialog = false },
+            libraryPreferences = presetLibraryPreferences,
+            activeCategory = activeCatObj,
+            allowCinematicHub = true,
+            onSelectCinematicHub = {
+                if (!cinematicHubEnabled) {
+                    onToggleCinematicHub()
+                }
+            },
+        )
+    }
+
+    if (showTopBarStyleDialog) {
+        AlertDialog(
+            onDismissRequest = { showTopBarStyleDialog = false },
+            title = { Text("Top Bar Style") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 380.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    LibraryTopBarStyle.entries.forEach { style ->
+                        val note = if (style == LibraryTopBarStyle.CORNER_RIGHT || style == LibraryTopBarStyle.CORNER_LEFT) {
+                            "${style.subtitle} + inline category bar"
+                        } else {
+                            style.subtitle
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    LibraryUiExtrasStore.setTopBarStyle(context, style)
+                                    showTopBarStyleDialog = false
+                                }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = topBarStyle == style,
+                                onClick = {
+                                    LibraryUiExtrasStore.setTopBarStyle(context, style)
+                                    showTopBarStyleDialog = false
+                                },
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = style.label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (topBarStyle == style) FontWeight.SemiBold else FontWeight.Normal,
+                                )
+                                Text(
+                                    text = note,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showTopBarStyleDialog = false }) { Text("Close") }
+            },
+        )
     }
 
     if (showLibraryEffectDialog) {
@@ -1292,6 +1620,8 @@ internal fun FilteredLibraryTopBar(
     onOpenFilter: () -> Unit = {},
     onQuickRefresh: () -> Unit = {},
     hasActiveFilters: Boolean = false,
+    activePreset: LibraryUiPreset = LibraryUiPreset.CLASSIC,
+    inlineCategoryBar: (@Composable () -> Unit)? = null,
     toolbar: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
@@ -1300,60 +1630,129 @@ internal fun FilteredLibraryTopBar(
 
     var showRankDialog by remember { mutableStateOf(false) }
     var showStatusDialog by remember { mutableStateOf(false) }
+    val isClassic = activePreset == LibraryUiPreset.CLASSIC || activePreset.isFullHub
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val topBarGlass = if (isDark) Color(0xE00D1017) else MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)
-    val topBarBorder = if (isDark) Color(0xFF38BDF8).copy(alpha = 0.24f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-    val accentBlue = if (isDark) Color(0xFF38BDF8) else MaterialTheme.colorScheme.primary
+    val topBarGlass = if (isClassic) {
+        if (isDark) Color(0xE00D1017) else MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)
+    } else {
+        activePreset.spec.tabSurface
+    }
+    val topBarBorder = if (isClassic) {
+        if (isDark) Color(0xFF38BDF8).copy(alpha = 0.24f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+    } else {
+        activePreset.spec.tabBorder
+    }
+    val accentBlue = if (isClassic) {
+        if (isDark) Color(0xFF38BDF8) else MaterialTheme.colorScheme.primary
+    } else {
+        activePreset.spec.primary
+    }
+    val iconTint = if (isClassic) {
+        if (isDark) Color.White else MaterialTheme.colorScheme.onSurface
+    } else {
+        activePreset.spec.onSurface
+    }
+    val capsuleCorner = if (isClassic) 22.dp else activePreset.spec.tabCornerDp.coerceAtLeast(2).dp
+    val capsuleElevation = if (activePreset.spec.disableAnimations) 0.dp else 6.dp
 
     Column(modifier = Modifier.fillMaxWidth()) {
         if (!selectionMode && !isSearching && (topBarStyle == LibraryTopBarStyle.CORNER_RIGHT || topBarStyle == LibraryTopBarStyle.CORNER_LEFT)) {
-            Box(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                contentAlignment = if (topBarStyle == LibraryTopBarStyle.CORNER_LEFT) Alignment.CenterStart else Alignment.CenterEnd,
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = topBarGlass,
-                    border = BorderStroke(1.dp, topBarBorder),
-                    shadowElevation = 8.dp,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                val fourIconCapsule: @Composable () -> Unit = {
+                    Surface(
+                        shape = RoundedCornerShape(capsuleCorner),
+                        color = topBarGlass,
+                        border = BorderStroke(1.dp, topBarBorder),
+                        shadowElevation = capsuleElevation,
                     ) {
-                        IconButton(onClick = onOpenDrawer) {
-                            Icon(
-                                imageVector = Icons.Outlined.Menu,
-                                contentDescription = "Libraries",
-                                tint = accentBlue,
-                            )
-                        }
-                        IconButton(onClick = onOpenSearch) {
-                            Icon(
-                                imageVector = Icons.Outlined.Search,
-                                contentDescription = "Search",
-                                tint = if (isDark) Color.White else MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                        IconButton(onClick = onOpenFilter) {
-                            Icon(
-                                imageVector = Icons.Outlined.FilterList,
-                                contentDescription = "Filter",
-                                tint = if (hasActiveFilters) accentBlue else if (isDark) Color.White else MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                        IconButton(onClick = onQuickRefresh) {
-                            Icon(
-                                imageVector = Icons.Outlined.Refresh,
-                                contentDescription = "Reload Library",
-                                tint = if (isDark) Color.White else MaterialTheme.colorScheme.onSurface,
-                            )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            IconButton(
+                                onClick = onOpenDrawer,
+                                modifier = Modifier.size(40.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Menu,
+                                    contentDescription = "Libraries",
+                                    tint = accentBlue,
+                                    modifier = Modifier.size(21.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = onOpenSearch,
+                                modifier = Modifier.size(40.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Search,
+                                    contentDescription = "Search",
+                                    tint = iconTint,
+                                    modifier = Modifier.size(21.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = onOpenFilter,
+                                modifier = Modifier.size(40.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.FilterList,
+                                    contentDescription = "Filter",
+                                    tint = if (hasActiveFilters) accentBlue else iconTint,
+                                    modifier = Modifier.size(21.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = onQuickRefresh,
+                                modifier = Modifier.size(40.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Refresh,
+                                    contentDescription = "Reload Library",
+                                    tint = iconTint,
+                                    modifier = Modifier.size(21.dp),
+                                )
+                            }
                         }
                     }
+                }
+
+                val categorySlot: @Composable () -> Unit = {
+                    if (inlineCategoryBar != null) {
+                        Surface(
+                            shape = RoundedCornerShape(capsuleCorner),
+                            color = topBarGlass,
+                            border = BorderStroke(1.dp, topBarBorder),
+                            shadowElevation = capsuleElevation,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                inlineCategoryBar()
+                            }
+                        }
+                    } else {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
+
+                if (topBarStyle == LibraryTopBarStyle.CORNER_LEFT) {
+                    fourIconCapsule()
+                    categorySlot()
+                } else {
+                    categorySlot()
+                    fourIconCapsule()
                 }
             }
         } else {

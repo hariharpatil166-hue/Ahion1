@@ -72,6 +72,8 @@ import androidx.compose.ui.unit.dp
 import eu.kanade.presentation.components.TabbedDialog
 import eu.kanade.presentation.components.TabbedDialogPaddings
 import eu.kanade.presentation.components.toTabTitles
+import eu.kanade.presentation.library.components.LibraryPresetSettingsSection
+import eu.kanade.presentation.library.components.LibraryQuickEffectsSection
 import eu.kanade.tachiyomi.ui.library.LibrarySettingsViewModel
 import eu.kanade.tachiyomi.util.system.isReleaseBuildType
 import kotlinx.coroutines.delay
@@ -109,6 +111,14 @@ fun LibrarySettingsDialog(
     onSelectStatusFilter: ((Int?) -> Unit)? = null,
     onToggleSortByRank: (() -> Unit)? = null,
     onToggleRankedOnly: (() -> Unit)? = null,
+    onSelectCinematicHub: (() -> Unit)? = null,
+    activeLibraryId: Int = 1,
+    activeLibraryName: String = "Library",
+    cinematicHubEnabled: Boolean? = null,
+    genreBlendEnabled: Boolean? = null,
+    onToggleCinematicHub: (() -> Unit)? = null,
+    onToggleGenreBlend: (() -> Unit)? = null,
+    onOpenNavBarStyle: (() -> Unit)? = null,
 ) {
     TabbedDialog(
         onDismissRequest = onDismissRequest,
@@ -118,6 +128,7 @@ fun LibrarySettingsDialog(
             stringResource(MR.strings.action_display),
             "Tags",
             "Extensions",
+            "UI & FX",
         ).toTabTitles(),
     ) { page ->
         val sectionTitle = when (page) {
@@ -125,14 +136,16 @@ fun LibrarySettingsDialog(
             1 -> "SORT ORDER"
             2 -> "DISPLAY & BADGES"
             3 -> "TAG FILTERS"
-            else -> "EXTENSION FILTERS"
+            4 -> "EXTENSION FILTERS"
+            else -> "UI PRESETS & EFFECTS"
         }
         val sectionAccent = when (page) {
             0 -> Color(0xFF38BDF8)
             1 -> Color(0xFFF59E0B)
             2 -> Color(0xFFA855F7)
             3 -> Color(0xFFEC4899)
-            else -> Color(0xFF10B981)
+            4 -> Color(0xFF10B981)
+            else -> Color(0xFF38BDF8)
         }
         if (page == 3) {
             Column(
@@ -184,6 +197,37 @@ fun LibrarySettingsDialog(
                         4 -> ExtensionsPage(
                             viewModel = viewModel,
                         )
+                        5 -> {
+                            LibraryPresetSettingsSection(
+                                libraryPreferences = viewModel.libraryPreferences,
+                                activeCategory = category,
+                                allowCinematicHub = onSelectCinematicHub != null,
+                                onSelectCinematicHub = {
+                                    onSelectCinematicHub?.invoke()
+                                    onDismissRequest()
+                                },
+                            )
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            )
+                            LibraryQuickEffectsSection(
+                                activeLibraryId = activeLibraryId,
+                                activeLibraryName = activeLibraryName,
+                                allCategories = allCategories,
+                                activeCategory = category,
+                                cinematicHubEnabled = cinematicHubEnabled,
+                                genreBlendEnabled = genreBlendEnabled,
+                                onToggleCinematicHub = onToggleCinematicHub,
+                                onToggleGenreBlend = onToggleGenreBlend,
+                                onOpenNavBarStyle = onOpenNavBarStyle?.let { open ->
+                                    {
+                                        onDismissRequest()
+                                        open()
+                                    }
+                                },
+                            )
+                        }
                     }
                 }
             }

@@ -8,6 +8,8 @@ import androidx.compose.animation.graphics.vector.AnimatedImageVector
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.rememberDrawerState
@@ -16,13 +18,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastAll
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -38,6 +44,7 @@ import eu.kanade.presentation.library.LibrarySettingsDialog
 import eu.kanade.presentation.library.MarkReadConfirmationDialog
 import eu.kanade.presentation.library.UpdateSelectedDialog
 import eu.kanade.presentation.library.components.CinematicLibraryHub
+import eu.kanade.presentation.library.components.CompactInlineCategoryTabs
 import eu.kanade.presentation.library.components.LibraryContent
 import eu.kanade.presentation.library.components.LibraryPaging
 import eu.kanade.presentation.library.components.LibraryToolbar
@@ -57,6 +64,11 @@ import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.theme.AmbientEffectStore
 import eu.kanade.tachiyomi.ui.theme.AmbientEffectsOverlay
 import eu.kanade.tachiyomi.ui.theme.CinematicUiStore
+import eu.kanade.tachiyomi.ui.theme.LibraryTopBarStyle
+import eu.kanade.tachiyomi.ui.theme.LibraryUiExtrasStore
+import eu.kanade.tachiyomi.ui.theme.LibraryUiPreset
+import eu.kanade.tachiyomi.ui.theme.LibraryUiPresetStore
+import eu.kanade.tachiyomi.ui.theme.LibraryUiPresetTheme
 import eu.kanade.tachiyomi.util.system.copyToClipboard
 import eu.kanade.tachiyomi.util.system.workManager
 import kotlinx.coroutines.channels.Channel
@@ -130,9 +142,74 @@ data object LibraryTab : Tab {
         remember(context) {
             CinematicUiStore.ensureLoaded(context)
             AmbientEffectStore.ensureLoaded(context)
+            LibraryUiExtrasStore.ensureLoaded(context)
+            LibraryUiPresetStore.ensureLoaded(context)
         }
         val cinematicHubEnabled by CinematicUiStore.cinematicHubEnabled.collectAsState()
         val genreBlendEnabled by CinematicUiStore.genreBlendEnabled.collectAsState()
+        val topBarStyle by LibraryUiExtrasStore.topBarStyle.collectAsState()
+        val globalPreset by LibraryUiPresetStore.globalPreset.collectAsState()
+        val categoryPresets by LibraryUiPresetStore.categoryPresets.collectAsState()
+        val activeScaffoldPreset = remember(state.activeCategory?.id, globalPreset, categoryPresets, cinematicHubEnabled) {
+            if (cinematicHubEnabled) {
+                LibraryUiPreset.CINEMATIC_HUB
+            } else {
+                LibraryUiPresetStore.resolveForCategory(
+                    categoryId = state.activeCategory?.id,
+                    global = globalPreset,
+                    overrides = categoryPresets,
+                )
+            }
+        }
+        val activateCinematicHub: () -> Unit = {
+            LibraryUiPresetStore.setGlobalPreset(context, LibraryUiPreset.CINEMATIC_HUB)
+            CinematicUiStore.setCinematicHubEnabled(context, true)
+        }
+        val toggleCinematicHub: () -> Unit = {
+            val enabling = !cinematicHubEnabled
+            CinematicUiStore.setCinematicHubEnabled(context, enabling)
+            if (enabling) {
+                LibraryUiPresetStore.setGlobalPreset(context, LibraryUiPreset.CINEMATIC_HUB)
+            } else if (globalPreset == LibraryUiPreset.CINEMATIC_HUB) {
+                LibraryUiPresetStore.restoreLastNonHubPreset(context)
+            }
+        }
+        val libraryPagerState = rememberPagerState(
+            initialPage = state.coercedActiveCategoryIndex,
+            pageCount = { state.displayedCategories.size },
+        )
+        val restoredInitialPage = remember { mutableStateOf(false) }
+        LaunchedEffect(state.isLoading, state.displayedCategories.size) {
+            val count = state.displayedCategories.size
+            if (!state.isLoading && count > 0) {
+                if (!restoredInitialPage.value) {
+                    restoredInitialPage.value = true
+                    val target = state.coercedActiveCategoryIndex.coerceIn(0, count - 1)
+                    if (libraryPagerState.currentPage != target) {
+                        libraryPagerState.scrollToPage(target)
+                    }
+                } else if (libraryPagerState.currentPage >= count) {
+                    libraryPagerState.scrollToPage(count - 1)
+                }
+            }
+        }
+        val showingCinematicHub = cinematicHubEnabled &&
+            !state.selectionMode &&
+            state.searchQuery.isNullOrEmpty() &&
+            !state.hasActiveFilters &&
+            state.crossLibraryCategoryId == null &&
+            state.statusFilter == null &&
+            !state.rankedOnly &&
+            state.hubLibraryManga.isNotEmpty()
+        val isCornerTopBar = topBarStyle == LibraryTopBarStyle.CORNER_RIGHT ||
+            topBarStyle == LibraryTopBarStyle.CORNER_LEFT
+        val showInlineCategoryBar = isCornerTopBar &&
+            !showingCinematicHub &&
+            !state.isLoading &&
+            !(state.searchQuery.isNullOrEmpty() && !state.hasActiveFilters && state.isLibraryEmpty) &&
+            (state.showCategoryTabs || !state.searchQuery.isNullOrEmpty()) &&
+            state.displayedCategories.isNotEmpty() &&
+            (state.displayedCategories.size > 1 || !state.displayedCategories.first().isSystemCategory)
         val libEffects by AmbientEffectStore.libraryEffects.collectAsState()
         val catEffects by AmbientEffectStore.categoryEffects.collectAsState()
         val effectIntensity by AmbientEffectStore.intensity.collectAsState()
@@ -198,13 +275,15 @@ data object LibraryTab : Tab {
             onLockSecretLibraries = viewModel::lockSecretLibraries,
             cinematicHubEnabled = cinematicHubEnabled,
             genreBlendEnabled = genreBlendEnabled,
-            onToggleCinematicHub = { CinematicUiStore.setCinematicHubEnabled(context, !cinematicHubEnabled) },
+            onToggleCinematicHub = toggleCinematicHub,
             onToggleGenreBlend = { CinematicUiStore.setGenreBlendEnabled(context, !genreBlendEnabled) },
             onToggleSortByRank = viewModel::toggleSortByRank,
             onToggleRankedOnly = viewModel::toggleRankedOnly,
             onOpenNavBarStyle = HomeScreen::openNavBarStyleDialog,
+            presetLibraryPreferences = settingsViewModel.libraryPreferences,
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
+            LibraryUiPresetTheme(preset = activeScaffoldPreset) {
             Scaffold(
                 topBar = { scrollBehavior ->
                     val title = state.getToolbarTitle(
@@ -254,6 +333,48 @@ data object LibraryTab : Tab {
                         onOpenFilter = viewModel::showSettingsDialog,
                         onQuickRefresh = { viewModel.reloadLibraryFromDB() },
                         hasActiveFilters = state.hasActiveFilters || state.crossLibraryCategoryId != null || state.statusFilter != null || state.rankedOnly,
+                        activePreset = activeScaffoldPreset,
+                        inlineCategoryBar = if (showInlineCategoryBar) {
+                            {
+                                val isClassic = activeScaffoldPreset == LibraryUiPreset.CLASSIC || activeScaffoldPreset.isFullHub
+                                val isDarkBar = MaterialTheme.colorScheme.background.luminance() < 0.5f
+                                val tabAccent = if (isClassic) {
+                                    if (isDarkBar) Color(0xFF38BDF8) else MaterialTheme.colorScheme.primary
+                                } else {
+                                    activeScaffoldPreset.spec.primary
+                                }
+                                val tabOnSurface = if (isClassic) {
+                                    if (isDarkBar) Color.White else MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    activeScaffoldPreset.spec.onSurface
+                                }
+                                val tabCorner = if (isClassic) {
+                                    18.dp
+                                } else {
+                                    activeScaffoldPreset.spec.tabCornerDp.coerceAtLeast(2).dp
+                                }
+                                CompactInlineCategoryTabs(
+                                    categories = state.displayedCategories,
+                                    pagerState = libraryPagerState,
+                                    getItemCountForCategory = { state.getItemCountForCategory(it) },
+                                    onTabItemClick = { index ->
+                                        scope.launch {
+                                            if (activeScaffoldPreset.spec.disableAnimations) {
+                                                libraryPagerState.scrollToPage(index)
+                                            } else {
+                                                libraryPagerState.animateScrollToPage(index)
+                                            }
+                                        }
+                                    },
+                                    accentColor = tabAccent,
+                                    onSurfaceColor = tabOnSurface,
+                                    cornerRadius = tabCorner,
+                                    disableAnimations = activeScaffoldPreset.spec.disableAnimations,
+                                )
+                            }
+                        } else {
+                            null
+                        },
                     ) {
                         LibraryToolbar(
                         hasActiveFilters = state.hasActiveFilters,
@@ -338,14 +459,7 @@ data object LibraryTab : Tab {
                         ),
                     )
                 }
-                cinematicHubEnabled &&
-                    !state.selectionMode &&
-                    state.searchQuery.isNullOrEmpty() &&
-                    !state.hasActiveFilters &&
-                    state.crossLibraryCategoryId == null &&
-                    state.statusFilter == null &&
-                    !state.rankedOnly &&
-                    state.hubLibraryManga.isNotEmpty() -> {
+                showingCinematicHub -> {
                     CinematicLibraryHub(
                         allLibraryManga = state.hubLibraryManga,
                         libraries = state.visibleLibraries,
@@ -372,9 +486,15 @@ data object LibraryTab : Tab {
                         onSeeAllLibrary = { libId ->
                             viewModel.switchLibrary(libId)
                             CinematicUiStore.setCinematicHubEnabled(context, false)
+                            if (globalPreset == LibraryUiPreset.CINEMATIC_HUB) {
+                                LibraryUiPresetStore.restoreLastNonHubPreset(context)
+                            }
                         },
                         onSwitchToGrid = {
                             CinematicUiStore.setCinematicHubEnabled(context, false)
+                            if (globalPreset == LibraryUiPreset.CINEMATIC_HUB) {
+                                LibraryUiPresetStore.restoreLastNonHubPreset(context)
+                            }
                         },
                         onRefresh = { onClickRefresh(null) },
                     )
@@ -434,10 +554,15 @@ data object LibraryTab : Tab {
                         } else {
                             null
                         },
+                        onSelectCinematicHub = activateCinematicHub,
+                        presetLibraryPreferences = settingsViewModel.libraryPreferences,
+                        externalPagerState = libraryPagerState,
+                        hideCategoryTabs = showInlineCategoryBar,
                     )
                 }
             }
         }
+            }
             AmbientEffectsOverlay(
                 effect = activeAmbientEffect,
                 intensity = effectIntensity,
@@ -462,6 +587,14 @@ data object LibraryTab : Tab {
                     onSelectStatusFilter = viewModel::setStatusFilter,
                     onToggleSortByRank = viewModel::toggleSortByRank,
                     onToggleRankedOnly = viewModel::toggleRankedOnly,
+                    onSelectCinematicHub = activateCinematicHub,
+                    activeLibraryId = state.activeLibrary,
+                    activeLibraryName = state.libraries.firstOrNull { it.id == state.activeLibrary }?.name ?: "Library",
+                    cinematicHubEnabled = cinematicHubEnabled,
+                    genreBlendEnabled = genreBlendEnabled,
+                    onToggleCinematicHub = toggleCinematicHub,
+                    onToggleGenreBlend = { CinematicUiStore.setGenreBlendEnabled(context, !genreBlendEnabled) },
+                    onOpenNavBarStyle = HomeScreen::openNavBarStyleDialog,
                 )
             }
             is LibraryViewModel.Dialog.ChangeLibrary -> {
