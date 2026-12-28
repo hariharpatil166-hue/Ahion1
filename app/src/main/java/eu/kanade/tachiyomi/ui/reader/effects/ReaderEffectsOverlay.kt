@@ -40,6 +40,7 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 fun ReaderEffectsHostOverlay(
     modifier: Modifier = Modifier,
     includeSettingsDialog: Boolean = true,
+    forceReduceMotion: Boolean = false,
 ) {
     val context = LocalContext.current
     remember(context) { ReaderEffectsStore.ensureLoaded(context) }
@@ -63,7 +64,7 @@ fun ReaderEffectsHostOverlay(
         }
     }
 
-    val reducedMotion = MotionPolicy.effectiveReduceMotion(
+    val reducedMotion = forceReduceMotion || MotionPolicy.effectiveReduceMotion(
         systemReduceMotion = systemReduceMotion,
         respectSystem = snapshot.respectSystemReduceMotion,
         manualReduceMotion = snapshot.manualReduceMotion,
@@ -179,13 +180,14 @@ fun ReaderEffectsHostOverlay(
         }
 
         // 3. Chapter Change Transition Canvas
-        if (chapterEvent != null && activeChapterModule != null && chapterProgress < 1f) {
+        val activeChapterEvent = chapterEvent
+        if (activeChapterEvent != null && activeChapterModule != null && chapterProgress < 1f) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 with(activeChapterModule) {
                     drawChapterTransition(
                         progress = chapterProgress,
                         strength = snapshot.strengthOf(activeChapterModule),
-                        info = chapterEvent!!.info,
+                        info = activeChapterEvent.info,
                         reducedMotion = reducedMotion,
                         isPreview = false,
                     )
@@ -194,13 +196,13 @@ fun ReaderEffectsHostOverlay(
         }
 
         // 4. Tap / Finish Feedback Canvas
-        if (feedbackEvent != null && activeFeedbackModule != null && feedbackProgress < 1f) {
-            val ev = feedbackEvent!!
+        val activeFeedbackEvent = feedbackEvent
+        if (activeFeedbackEvent != null && activeFeedbackModule != null && feedbackProgress < 1f) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 with(activeFeedbackModule) {
                     drawFeedback(
                         progress = feedbackProgress,
-                        originNorm = Offset(ev.originXNorm, ev.originYNorm),
+                        originNorm = Offset(activeFeedbackEvent.originXNorm, activeFeedbackEvent.originYNorm),
                         strength = snapshot.strengthOf(activeFeedbackModule),
                         reducedMotion = reducedMotion,
                         isPreview = false,
@@ -213,6 +215,7 @@ fun ReaderEffectsHostOverlay(
     if (includeSettingsDialog && settingsVisible) {
         ReaderEffectsSettingsDialog(
             onDismissRequest = ReaderEffectsController::closeSettings,
+            forceReduceMotion = forceReduceMotion,
         )
     }
 }

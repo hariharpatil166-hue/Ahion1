@@ -64,6 +64,7 @@ import kotlin.math.roundToInt
 @Composable
 fun ReaderEffectsSettingsDialog(
     onDismissRequest: () -> Unit,
+    forceReduceMotion: Boolean = false,
 ) {
     val context = LocalContext.current
     remember(context) { ReaderEffectsStore.ensureLoaded(context) }
@@ -79,7 +80,7 @@ fun ReaderEffectsSettingsDialog(
         onStopOrDispose { isForeground = false }
     }
 
-    val reducedMotion = MotionPolicy.effectiveReduceMotion(
+    val reducedMotion = forceReduceMotion || MotionPolicy.effectiveReduceMotion(
         systemReduceMotion = systemReduceMotion,
         respectSystem = snapshot.respectSystemReduceMotion,
         manualReduceMotion = snapshot.manualReduceMotion,
@@ -204,7 +205,7 @@ fun ReaderEffectsSettingsDialog(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f),
+                        .weight(1f, fill = false),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(modulesForTab, key = { it.id }) { module ->
