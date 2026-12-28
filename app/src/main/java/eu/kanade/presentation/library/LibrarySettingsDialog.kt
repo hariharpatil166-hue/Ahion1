@@ -73,7 +73,10 @@ import eu.kanade.presentation.components.TabbedDialog
 import eu.kanade.presentation.components.TabbedDialogPaddings
 import eu.kanade.presentation.components.toTabTitles
 import eu.kanade.presentation.library.components.LibraryPresetSettingsSection
+import eu.kanade.presentation.library.components.CategoryBackgroundPickerDialog
 import eu.kanade.presentation.library.components.LibraryQuickEffectsSection
+import eu.kanade.tachiyomi.ui.theme.LibraryUiPresetStore
+import tachiyomi.domain.library.model.LibraryManga
 import eu.kanade.tachiyomi.ui.library.LibrarySettingsViewModel
 import eu.kanade.tachiyomi.util.system.isReleaseBuildType
 import kotlinx.coroutines.delay
@@ -119,6 +122,7 @@ fun LibrarySettingsDialog(
     onToggleCinematicHub: (() -> Unit)? = null,
     onToggleGenreBlend: (() -> Unit)? = null,
     onOpenNavBarStyle: (() -> Unit)? = null,
+    activeCategoryManga: List<LibraryManga> = emptyList(),
 ) {
     TabbedDialog(
         onDismissRequest = onDismissRequest,
@@ -198,6 +202,12 @@ fun LibrarySettingsDialog(
                             viewModel = viewModel,
                         )
                         5 -> {
+                            var showBgPickerFromSettings by remember { mutableStateOf(false) }
+                            val globalPresetForBg by LibraryUiPresetStore.globalPreset.collectAsState()
+                            val catPresetsForBg by LibraryUiPresetStore.categoryPresets.collectAsState()
+                            val presetForBg = remember(category?.id, globalPresetForBg, catPresetsForBg) {
+                                LibraryUiPresetStore.resolveForCategory(category?.id, globalPresetForBg, catPresetsForBg)
+                            }
                             LibraryPresetSettingsSection(
                                 libraryPreferences = viewModel.libraryPreferences,
                                 activeCategory = category,
@@ -206,6 +216,7 @@ fun LibrarySettingsDialog(
                                     onSelectCinematicHub?.invoke()
                                     onDismissRequest()
                                 },
+                                onOpenBackgroundPicker = { showBgPickerFromSettings = true },
                             )
                             HorizontalDivider(
                                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
@@ -216,6 +227,7 @@ fun LibrarySettingsDialog(
                                 activeLibraryName = activeLibraryName,
                                 allCategories = allCategories,
                                 activeCategory = category,
+                                activeCategoryManga = activeCategoryManga,
                                 cinematicHubEnabled = cinematicHubEnabled,
                                 genreBlendEnabled = genreBlendEnabled,
                                 onToggleCinematicHub = onToggleCinematicHub,
@@ -227,6 +239,16 @@ fun LibrarySettingsDialog(
                                     }
                                 },
                             )
+                            if (showBgPickerFromSettings) {
+                                CategoryBackgroundPickerDialog(
+                                    onDismissRequest = { showBgPickerFromSettings = false },
+                                    activeCategory = category,
+                                    categoryManga = activeCategoryManga,
+                                    activePreset = presetForBg,
+                                    genreBlendEnabled = genreBlendEnabled ?: true,
+                                )
+                            }
+
                         }
                     }
                 }

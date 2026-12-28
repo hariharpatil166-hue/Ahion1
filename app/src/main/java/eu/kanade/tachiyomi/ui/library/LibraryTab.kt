@@ -63,6 +63,11 @@ import eu.kanade.tachiyomi.ui.manga.MangaScreen
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.theme.AmbientEffectStore
 import eu.kanade.tachiyomi.ui.theme.AmbientEffectsOverlay
+import eu.kanade.tachiyomi.ui.theme.CategoryBackgroundStore
+import eu.kanade.tachiyomi.ui.theme.CategoryBarCountMode
+import eu.kanade.tachiyomi.ui.theme.CategoryBarInlineSide
+import eu.kanade.tachiyomi.ui.theme.CategoryBarPosition
+import eu.kanade.tachiyomi.ui.theme.CategoryBarStyleStore
 import eu.kanade.tachiyomi.ui.theme.CinematicUiStore
 import eu.kanade.tachiyomi.ui.theme.LibraryTopBarStyle
 import eu.kanade.tachiyomi.ui.theme.LibraryUiExtrasStore
@@ -144,12 +149,20 @@ data object LibraryTab : Tab {
             AmbientEffectStore.ensureLoaded(context)
             LibraryUiExtrasStore.ensureLoaded(context)
             LibraryUiPresetStore.ensureLoaded(context)
+            CategoryBackgroundStore.ensureLoaded(context)
+            CategoryBarStyleStore.ensureLoaded(context)
         }
         val cinematicHubEnabled by CinematicUiStore.cinematicHubEnabled.collectAsState()
         val genreBlendEnabled by CinematicUiStore.genreBlendEnabled.collectAsState()
         val topBarStyle by LibraryUiExtrasStore.topBarStyle.collectAsState()
         val globalPreset by LibraryUiPresetStore.globalPreset.collectAsState()
         val categoryPresets by LibraryUiPresetStore.categoryPresets.collectAsState()
+        val categoryBarCfg by CategoryBarStyleStore.config.collectAsState()
+        val globalBg by CategoryBackgroundStore.globalConfig.collectAsState()
+        val categoryBgs by CategoryBackgroundStore.categoryConfigs.collectAsState()
+        val resolvedActiveBg = remember(state.activeCategory?.id, globalBg, categoryBgs) {
+            CategoryBackgroundStore.resolve(state.activeCategory?.id, globalBg, categoryBgs)
+        }
         val activeScaffoldPreset = remember(state.activeCategory?.id, globalPreset, categoryPresets, cinematicHubEnabled) {
             if (cinematicHubEnabled) {
                 LibraryUiPreset.CINEMATIC_HUB
@@ -201,9 +214,36 @@ data object LibraryTab : Tab {
             state.statusFilter == null &&
             !state.rankedOnly &&
             state.hubLibraryManga.isNotEmpty()
+        val categoryMangaFor: (Category) -> List<LibraryManga> = remember(state.libraryData, state.hubLibraryManga, state.displayedCategories) {
+            { cat ->
+                state.getItemsForCategory(cat)
+                    .map { it.libraryManga }
+                    .ifEmpty {
+                        state.hubLibraryManga.filter {
+                            cat.id in it.categories || (cat.isSystemCategory && it.categories.isEmpty())
+                        }
+                    }
+            }
+        }
+        val activeCategoryMangaList = remember(state.activeCategory, state.libraryData, state.hubLibraryManga, state.displayedCategories) {
+            state.activeCategory?.let(categoryMangaFor).orEmpty()
+        }
         val isCornerTopBar = topBarStyle == LibraryTopBarStyle.CORNER_RIGHT ||
             topBarStyle == LibraryTopBarStyle.CORNER_LEFT
-        val showInlineCategoryBar = isCornerTopBar &&
+        val forceInlineTopBar = categoryBarCfg.position == CategoryBarPosition.BESIDE_TOP_ICONS
+        val inlineIconsOnLeft = when (categoryBarCfg.inlineSide) {
+            CategoryBarInlineSide.ICONS_LEFT -> true
+            CategoryBarInlineSide.ICONS_RIGHT -> false
+            CategoryBarInlineSide.AUTO -> topBarStyle == LibraryTopBarStyle.CORNER_LEFT
+        }
+        val canShowInlineTabs = when (categoryBarCfg.position) {
+            CategoryBarPosition.BESIDE_TOP_ICONS -> true
+            CategoryBarPosition.AUTO -> isCornerTopBar
+            CategoryBarPosition.TOP,
+            CategoryBarPosition.BOTTOM,
+            -> false
+        }
+        val showInlineCategoryBar = canShowInlineTabs &&
             !showingCinematicHub &&
             !state.isLoading &&
             !(state.searchQuery.isNullOrEmpty() && !state.hasActiveFilters && state.isLibraryEmpty) &&
@@ -281,6 +321,7 @@ data object LibraryTab : Tab {
             onToggleRankedOnly = viewModel::toggleRankedOnly,
             onOpenNavBarStyle = HomeScreen::openNavBarStyleDialog,
             presetLibraryPreferences = settingsViewModel.libraryPreferences,
+            activeCategoryManga = activeCategoryMangaList,
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
             LibraryUiPresetTheme(preset = activeScaffoldPreset) {
@@ -334,6 +375,14 @@ data object LibraryTab : Tab {
                         onQuickRefresh = { viewModel.reloadLibraryFromDB() },
                         hasActiveFilters = state.hasActiveFilters || state.crossLibraryCategoryId != null || state.statusFilter != null || state.rankedOnly,
                         activePreset = activeScaffoldPreset,
+                        barOpacity = resolvedActiveBg.glassBarOpacity,
+                        forceInlineCapsule = forceInlineTopBar,
+                        inlineIconsOnLeft = inlineIconsOnLeft,
+                        inlineCapsuleCornerDp = categoryBarCfg.resolveCornerDp(
+                            if (activeScaffoldPreset == LibraryUiPreset.CLASSIC || activeScaffoldPreset.isFullHub) 22 else activeScaffoldPreset.spec.tabCornerDp,
+                        ),
+                        inlineShowBorder = categoryBarCfg.showBorder,
+                        inlineNoContainer = categoryBarCfg.hasNoOuterContainer(),
                         inlineCategoryBar = if (showInlineCategoryBar) {
                             {
                                 val isClassic = activeScaffoldPreset == LibraryUiPreset.CLASSIC || activeScaffoldPreset.isFullHub
@@ -348,15 +397,28 @@ data object LibraryTab : Tab {
                                 } else {
                                     activeScaffoldPreset.spec.onSurface
                                 }
-                                val tabCorner = if (isClassic) {
-                                    18.dp
+                                val chipSurface = if (isClassic) {
+                                    if (isDarkBar) Color(0xFF0D1017) else MaterialTheme.colorScheme.surface
                                 } else {
-                                    activeScaffoldPreset.spec.tabCornerDp.coerceAtLeast(2).dp
+                                    activeScaffoldPreset.spec.tabSurface.copy(alpha = 1f)
+                                }
+                                val chipBorder = if (isClassic) {
+                                    if (isDarkBar) Color(0xFF38BDF8).copy(alpha = 0.28f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                } else {
+                                    activeScaffoldPreset.spec.tabBorder
+                                }
+                                val tabCorner = categoryBarCfg.resolveCornerDp(
+                                    if (isClassic) 18 else activeScaffoldPreset.spec.tabCornerDp.coerceAtLeast(2),
+                                ).dp
+                                val inlineCountProvider: (Category) -> Int? = when (categoryBarCfg.countMode) {
+                                    CategoryBarCountMode.HIDE -> { _ -> null }
+                                    CategoryBarCountMode.SHOW -> { cat -> state.getItemCountForCategory(cat) ?: categoryMangaFor(cat).size }
+                                    CategoryBarCountMode.AUTO -> { cat -> state.getItemCountForCategory(cat) }
                                 }
                                 CompactInlineCategoryTabs(
                                     categories = state.displayedCategories,
                                     pagerState = libraryPagerState,
-                                    getItemCountForCategory = { state.getItemCountForCategory(it) },
+                                    getItemCountForCategory = inlineCountProvider,
                                     onTabItemClick = { index ->
                                         scope.launch {
                                             if (activeScaffoldPreset.spec.disableAnimations) {
@@ -370,6 +432,14 @@ data object LibraryTab : Tab {
                                     onSurfaceColor = tabOnSurface,
                                     cornerRadius = tabCorner,
                                     disableAnimations = activeScaffoldPreset.spec.disableAnimations,
+                                    barStyle = categoryBarCfg.style,
+                                    pillHeightDp = categoryBarCfg.density.heightDp.dp,
+                                    fontSizeSp = categoryBarCfg.density.fontSizeSp,
+                                    itemHPadDp = categoryBarCfg.density.hPadDp.dp,
+                                    showBorder = categoryBarCfg.showBorder,
+                                    chipSurfaceColor = chipSurface,
+                                    chipBorderColor = chipBorder,
+                                    barOpacity = resolvedActiveBg.glassBarOpacity,
                                 )
                             }
                         } else {
@@ -558,6 +628,9 @@ data object LibraryTab : Tab {
                         presetLibraryPreferences = settingsViewModel.libraryPreferences,
                         externalPagerState = libraryPagerState,
                         hideCategoryTabs = showInlineCategoryBar,
+                        categoryMangaProvider = categoryMangaFor,
+                        genreBlendEnabled = genreBlendEnabled,
+                        categoryItemCountFallback = { cat -> categoryMangaFor(cat).size },
                     )
                 }
             }
@@ -595,6 +668,7 @@ data object LibraryTab : Tab {
                     onToggleCinematicHub = toggleCinematicHub,
                     onToggleGenreBlend = { CinematicUiStore.setGenreBlendEnabled(context, !genreBlendEnabled) },
                     onOpenNavBarStyle = HomeScreen::openNavBarStyleDialog,
+                    activeCategoryManga = activeCategoryMangaList,
                 )
             }
             is LibraryViewModel.Dialog.ChangeLibrary -> {

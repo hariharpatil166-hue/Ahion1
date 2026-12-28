@@ -3,7 +3,6 @@ package eu.kanade.presentation.library.components
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,11 +14,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -37,6 +34,11 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
 import eu.kanade.core.preference.PreferenceMutableState
 import eu.kanade.tachiyomi.ui.library.LibraryItem
+import eu.kanade.tachiyomi.ui.theme.CategoryBackgroundStore
+import eu.kanade.tachiyomi.ui.theme.CategoryBarCountMode
+import eu.kanade.tachiyomi.ui.theme.CategoryBarPosition
+import eu.kanade.tachiyomi.ui.theme.CategoryBarStyleStore
+import eu.kanade.tachiyomi.ui.theme.CategoryBgMode
 import eu.kanade.tachiyomi.ui.theme.CinematicUiStore
 import eu.kanade.tachiyomi.ui.theme.GenreColorPalette
 import eu.kanade.tachiyomi.ui.theme.LibraryPresetCanvasDecoration
@@ -81,14 +83,24 @@ fun LibraryContent(
     presetLibraryPreferences: LibraryPreferences? = null,
     externalPagerState: PagerState? = null,
     hideCategoryTabs: Boolean = false,
+    categoryMangaProvider: ((Category) -> List<LibraryManga>)? = null,
+    genreBlendEnabled: Boolean = true,
+    categoryItemCountFallback: ((Category) -> Int)? = null,
 ) {
     val context = LocalContext.current
-    remember(context) { LibraryUiPresetStore.ensureLoaded(context) }
+    remember(context) {
+        LibraryUiPresetStore.ensureLoaded(context)
+        CategoryBackgroundStore.ensureLoaded(context)
+        CategoryBarStyleStore.ensureLoaded(context)
+    }
 
     val globalPreset by LibraryUiPresetStore.globalPreset.collectAsState()
     val categoryPresets by LibraryUiPresetStore.categoryPresets.collectAsState()
     val showQuickBar by LibraryUiPresetStore.showQuickBar.collectAsState()
     val syncLayout by LibraryUiPresetStore.syncLayoutOnSelect.collectAsState()
+    val globalBg by CategoryBackgroundStore.globalConfig.collectAsState()
+    val categoryBgs by CategoryBackgroundStore.categoryConfigs.collectAsState()
+    val categoryBarCfg by CategoryBarStyleStore.config.collectAsState()
 
     val isAppDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val internalPagerState = rememberPagerState(currentPage) { categories.size }
@@ -96,8 +108,22 @@ fun LibraryContent(
     val scope = rememberCoroutineScope()
     var isRefreshing by remember(pagerState.currentPage) { mutableStateOf(false) }
     var showPresetDialog by remember { mutableStateOf(false) }
+    var showBgDialog by remember { mutableStateOf(false) }
+    var showCategoryBarDialog by remember { mutableStateOf(false) }
 
     val activeCategory = categories.getOrNull(pagerState.currentPage.coerceAtLeast(0))
+    val activeCategoryManga = remember(activeCategory, categoryMangaProvider, getItemsForCategory) {
+        if (activeCategory == null) {
+            emptyList()
+        } else {
+            val fromProvider = categoryMangaProvider?.invoke(activeCategory)
+            if (!fromProvider.isNullOrEmpty()) {
+                fromProvider
+            } else {
+                getItemsForCategory(activeCategory).map { it.libraryManga }
+            }
+        }
+    }
     val hasCategoryOverride = activeCategory?.id?.let { categoryPresets.containsKey(it) } == true
     val activePreset = remember(activeCategory?.id, globalPreset, categoryPresets) {
         LibraryUiPresetStore.resolveForCategory(
@@ -107,6 +133,9 @@ fun LibraryContent(
         )
     }
     val spec = activePreset.spec
+    val resolvedBg = CategoryBackgroundStore.resolve(activeCategory?.id, globalBg, categoryBgs)
+    val effectiveBgMode = CategoryBackgroundStore.effectiveMode(resolvedBg, activePreset)
+    val hasActiveBg = effectiveBgMode != CategoryBgMode.OFF
 
     val colorAnimSpec = if (spec.disableAnimations) snap<Color>() else tween<Color>(durationMillis = 240)
     val classicTop = if (isAppDark) Color(0xFF0E1320) else MaterialTheme.colorScheme.background
@@ -172,67 +201,98 @@ fun LibraryContent(
                 .fillMaxSize()
                 .background(canvasBrush),
         ) {
+            CategoryBackgroundLayer(
+                categoryId = activeCategory?.id,
+                categoryManga = activeCategoryManga,
+                activePreset = activePreset,
+                genreBlendEnabled = genreBlendEnabled,
+                modifier = Modifier.fillMaxSize(),
+            )
+
             LibraryPresetCanvasDecoration(
                 preset = activePreset,
                 modifier = Modifier.fillMaxSize(),
             )
 
-            val dockBlock: @Composable () -> Unit = {
-                if (tabsVisible) {
-                    val tabSurfaceColor = if (activePreset == LibraryUiPreset.CLASSIC) {
-                        if (isAppDark) Color(0xCC141823) else MaterialTheme.colorScheme.surface
-                    } else {
-                        spec.tabSurface
-                    }
-                    val tabBorderColor = if (activePreset == LibraryUiPreset.CLASSIC) {
-                        if (isAppDark) Color.White.copy(alpha = 0.08f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                    } else {
-                        spec.tabBorder
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(spec.tabCornerDp.dp),
-                        color = tabSurfaceColor,
-                        border = BorderStroke(spec.tabBorderWidthDp.dp, tabBorderColor),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(
-                                horizontal = spec.tabHorizontalPaddingDp.dp,
-                                vertical = spec.tabVerticalPaddingDp.dp,
-                            ),
-                    ) {
-                        LibraryTabs(
-                            categories = categories,
-                            pagerState = pagerState,
-                            getItemCountForCategory = getItemCountForCategory,
-                            onTabItemClick = {
-                                scope.launch {
-                                    if (spec.disableAnimations) {
-                                        pagerState.scrollToPage(it)
-                                    } else {
-                                        pagerState.animateScrollToPage(it)
-                                    }
-                                }
-                            },
-                        )
-                    }
-                }
+            val effectiveBarPosition = when (categoryBarCfg.position) {
+                CategoryBarPosition.TOP -> LibraryPresetTabPosition.TOP
+                CategoryBarPosition.BOTTOM -> LibraryPresetTabPosition.BOTTOM
+                else -> spec.tabPosition
+            }
+            val tabsAtTop = tabsVisible && effectiveBarPosition == LibraryPresetTabPosition.TOP
+            val tabsAtBottom = tabsVisible && effectiveBarPosition == LibraryPresetTabPosition.BOTTOM
+            val quickBarVisible = showQuickBar && selection.isEmpty()
+            val quickBarAtTop = quickBarVisible && spec.tabPosition == LibraryPresetTabPosition.TOP
+            val quickBarAtBottom = quickBarVisible && spec.tabPosition == LibraryPresetTabPosition.BOTTOM
+            val anyAtBottom = tabsAtBottom || quickBarAtBottom
 
-                if (showQuickBar && selection.isEmpty()) {
-                    LibraryPresetQuickBar(
-                        activePreset = activePreset,
-                        hasCategoryOverride = hasCategoryOverride,
-                        allowCinematicHub = onSelectCinematicHub != null,
-                        onSelectPreset = handleQuickPresetSelect,
-                        onOpenPicker = { showPresetDialog = true },
-                    )
+            val tabCountProvider: (Category) -> Int? = when (categoryBarCfg.countMode) {
+                CategoryBarCountMode.HIDE -> { _ -> null }
+                CategoryBarCountMode.SHOW -> { cat ->
+                    getItemCountForCategory(cat)
+                        ?: categoryItemCountFallback?.invoke(cat)
+                        ?: getItemsForCategory(cat).size.takeIf { it > 0 }
                 }
+                CategoryBarCountMode.AUTO -> getItemCountForCategory
+            }
 
-                if (spec.showHairlineDivider && (tabsVisible || (showQuickBar && selection.isEmpty()))) {
-                    HorizontalDivider(
-                        color = spec.tabBorder.copy(alpha = 0.55f),
-                        thickness = 1.dp,
-                    )
+            val categoryTabsBlock: @Composable () -> Unit = {
+                val tabSurfaceColor = if (activePreset == LibraryUiPreset.CLASSIC) {
+                    if (isAppDark) Color(0xFF141823) else MaterialTheme.colorScheme.surface
+                } else {
+                    spec.tabSurface.copy(alpha = 1f)
                 }
+                val tabBorderColor = if (activePreset == LibraryUiPreset.CLASSIC) {
+                    if (isAppDark) Color.White.copy(alpha = 0.14f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                } else {
+                    spec.tabBorder
+                }
+                val tabAccent = if (activePreset == LibraryUiPreset.CLASSIC) {
+                    if (isAppDark) Color(0xFF38BDF8) else MaterialTheme.colorScheme.primary
+                } else {
+                    spec.primary
+                }
+                val tabOnSurface = if (activePreset == LibraryUiPreset.CLASSIC) {
+                    if (isAppDark) Color.White else MaterialTheme.colorScheme.onSurface
+                } else {
+                    spec.onSurface
+                }
+                StyledCategoryTabs(
+                    categories = categories,
+                    pagerState = pagerState,
+                    getItemCountForCategory = tabCountProvider,
+                    onTabItemClick = {
+                        scope.launch {
+                            if (spec.disableAnimations) {
+                                pagerState.scrollToPage(it)
+                            } else {
+                                pagerState.animateScrollToPage(it)
+                            }
+                        }
+                    },
+                    barConfig = categoryBarCfg,
+                    barSurfaceColor = tabSurfaceColor,
+                    barBorderColor = tabBorderColor,
+                    accentColor = tabAccent,
+                    onSurfaceColor = tabOnSurface,
+                    barOpacity = resolvedBg.glassBarOpacity,
+                    presetCornerDp = spec.tabCornerDp,
+                    disableAnimations = spec.disableAnimations,
+                )
+            }
+
+            val quickBarBlock: @Composable () -> Unit = {
+                LibraryPresetQuickBar(
+                    activePreset = activePreset,
+                    hasCategoryOverride = hasCategoryOverride,
+                    allowCinematicHub = onSelectCinematicHub != null,
+                    onSelectPreset = handleQuickPresetSelect,
+                    onOpenPicker = { showPresetDialog = true },
+                    hasCustomBackground = hasActiveBg,
+                    onOpenBackgroundPicker = { showBgDialog = true },
+                    onOpenCategoryBarPicker = { showCategoryBarDialog = true },
+                    barOpacity = resolvedBg.glassBarOpacity,
+                )
             }
 
             Column(
@@ -244,8 +304,13 @@ fun LibraryContent(
                         end = contentPadding.calculateEndPadding(LocalLayoutDirection.current),
                     ),
             ) {
-                if (spec.tabPosition == LibraryPresetTabPosition.TOP) {
-                    dockBlock()
+                if (tabsAtTop) categoryTabsBlock()
+                if (quickBarAtTop) quickBarBlock()
+                if (spec.showHairlineDivider && (tabsAtTop || quickBarAtTop)) {
+                    HorizontalDivider(
+                        color = spec.tabBorder.copy(alpha = 0.55f),
+                        thickness = 1.dp,
+                    )
                 }
 
                 Box(
@@ -267,7 +332,7 @@ fun LibraryContent(
                     ) {
                         LibraryPager(
                             state = pagerState,
-                            contentPadding = if (spec.tabPosition == LibraryPresetTabPosition.BOTTOM) {
+                            contentPadding = if (anyAtBottom) {
                                 PaddingValues(bottom = 0.dp)
                             } else {
                                 PaddingValues(bottom = contentPadding.calculateBottomPadding())
@@ -302,13 +367,20 @@ fun LibraryContent(
                     )
                 }
 
-                if (spec.tabPosition == LibraryPresetTabPosition.BOTTOM) {
+                if (anyAtBottom) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(bottom = contentPadding.calculateBottomPadding()),
                     ) {
-                        dockBlock()
+                        if (spec.showHairlineDivider) {
+                            HorizontalDivider(
+                                color = spec.tabBorder.copy(alpha = 0.55f),
+                                thickness = 1.dp,
+                            )
+                        }
+                        if (quickBarAtBottom) quickBarBlock()
+                        if (tabsAtBottom) categoryTabsBlock()
                     }
                 }
 
@@ -326,6 +398,25 @@ fun LibraryContent(
             activeCategory = activeCategory,
             allowCinematicHub = onSelectCinematicHub != null,
             onSelectCinematicHub = onSelectCinematicHub,
+            onOpenBackgroundPicker = { showBgDialog = true },
+        )
+    }
+
+    if (showBgDialog) {
+        CategoryBackgroundPickerDialog(
+            onDismissRequest = { showBgDialog = false },
+            activeCategory = activeCategory,
+            categoryManga = activeCategoryManga,
+            activePreset = activePreset,
+            genreBlendEnabled = genreBlendEnabled,
+        )
+    }
+
+    if (showCategoryBarDialog) {
+        CategoryBarStyleDialog(
+            onDismissRequest = { showCategoryBarDialog = false },
+            activePreset = activePreset,
+            activeCategoryId = activeCategory?.id,
         )
     }
 }

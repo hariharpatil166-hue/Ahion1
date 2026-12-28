@@ -4,7 +4,10 @@ package eu.kanade.presentation.library.components
 
 import eu.kanade.tachiyomi.ui.theme.AmbientEffectStore
 import eu.kanade.tachiyomi.ui.theme.AmbientEffectType
+import eu.kanade.tachiyomi.ui.theme.CategoryBackgroundStore
+import eu.kanade.tachiyomi.ui.theme.CategoryBarStyleStore
 import eu.kanade.tachiyomi.ui.theme.LibraryUiExtrasStore
+import eu.kanade.tachiyomi.ui.theme.LibraryUiPreset
 import eu.kanade.tachiyomi.ui.theme.MangaCoverEffectBorder
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
@@ -120,6 +123,19 @@ internal fun CinematicLibraryHub(
     onSwitchToGrid: () -> Unit,
     onRefresh: suspend () -> Boolean,
 ) {
+    val context = LocalContext.current
+    remember(context) {
+        CategoryBackgroundStore.ensureLoaded(context)
+        CategoryBarStyleStore.ensureLoaded(context)
+    }
+    val globalBg by CategoryBackgroundStore.globalConfig.collectAsState()
+    val categoryBgs by CategoryBackgroundStore.categoryConfigs.collectAsState()
+    val barCfg by CategoryBarStyleStore.config.collectAsState()
+    val hubCardAlpha = globalBg.cardOpacity.coerceIn(0f, 1f)
+    val hubGlassAlpha = globalBg.glassBarOpacity.coerceIn(0f, 1f)
+    val hubBorderScale = (0.25f + 0.75f * hubGlassAlpha).coerceIn(0f, 1f)
+    val hubPillCorner = barCfg.resolveCornerDp(24).dp
+
     val layoutDirection = LocalLayoutDirection.current
     val scope = rememberCoroutineScope()
     var isRefreshing by remember { mutableStateOf(false) }
@@ -204,6 +220,9 @@ internal fun CinematicLibraryHub(
                             label = "Home",
                             selected = pagerState.currentPage == 0,
                             onClick = { scope.launch { pagerState.animateScrollToPage(0) } },
+                            glassAlpha = hubGlassAlpha,
+                            cornerDp = hubPillCorner,
+                            showBorder = barCfg.showBorder,
                         )
                     }
                     items(
@@ -219,15 +238,18 @@ internal fun CinematicLibraryHub(
                                     scope.launch { pagerState.animateScrollToPage(targetPage) }
                                 }
                             },
+                            glassAlpha = hubGlassAlpha,
+                            cornerDp = hubPillCorner,
+                            showBorder = barCfg.showBorder,
                         )
                     }
                 }
                 Surface(
-                    shape = RoundedCornerShape(50),
-                    color = HubCardBg,
-                    border = BorderStroke(1.dp, HubCardBorder),
+                    shape = RoundedCornerShape(hubPillCorner),
+                    color = HubCardBg.copy(alpha = hubGlassAlpha),
+                    border = if (barCfg.showBorder) BorderStroke(1.dp, HubCardBorder.copy(alpha = HubCardBorder.alpha * hubBorderScale)) else null,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(50))
+                        .clip(RoundedCornerShape(hubPillCorner))
                         .clickable(onClick = onSwitchToGrid),
                 ) {
                     Text(
@@ -337,16 +359,24 @@ private fun HubTabPill(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
+    glassAlpha: Float = 0.85f,
+    cornerDp: androidx.compose.ui.unit.Dp = 50.dp,
+    showBorder: Boolean = true,
 ) {
+    val borderScale = (0.25f + 0.75f * glassAlpha).coerceIn(0f, 1f)
     Surface(
-        shape = RoundedCornerShape(50),
-        color = if (selected) HubAccentBlue.copy(alpha = 0.22f) else HubCardBg,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (selected) HubAccentBlue.copy(alpha = 0.75f) else HubCardBorder,
-        ),
+        shape = RoundedCornerShape(cornerDp),
+        color = if (selected) HubAccentBlue.copy(alpha = (0.18f + 0.14f * glassAlpha).coerceIn(0.16f, 0.36f)) else HubCardBg.copy(alpha = glassAlpha),
+        border = if (showBorder) {
+            BorderStroke(
+                width = 1.dp,
+                color = if (selected) HubAccentBlue.copy(alpha = 0.75f) else HubCardBorder.copy(alpha = HubCardBorder.alpha * borderScale),
+            )
+        } else {
+            null
+        },
         modifier = Modifier
-            .clip(RoundedCornerShape(50))
+            .clip(RoundedCornerShape(cornerDp))
             .clickable(onClick = onClick),
     ) {
         Text(
@@ -459,6 +489,9 @@ private fun HomeHubPage(
                         entryRanks = entryRanks,
                         onClickManga = onClickManga,
                         onSeeAll = null,
+                        categoryId = cat.id,
+                        allCategoryItems = items,
+                        genreBlendEnabled = genreBlendEnabled,
                     )
                 }
             }
@@ -530,6 +563,8 @@ private fun SingleLibraryHubPage(
                         entryRanks = entryRanks,
                         onClickManga = onClickManga,
                         onOpenGrid = onOpenGridForLibrary,
+                        categoryId = cat.id,
+                        genreBlendEnabled = genreBlendEnabled,
                     )
                 }
             }
@@ -610,13 +645,19 @@ private fun HeroSpotlightCard(
     onClickResume: () -> Unit,
 ) {
     val manga = item.manga
+    val heroContext = LocalContext.current
+    remember(heroContext) { CategoryBackgroundStore.ensureLoaded(heroContext) }
+    val globalBg by CategoryBackgroundStore.globalConfig.collectAsState()
+    val heroCardAlpha = globalBg.cardOpacity.coerceIn(0f, 1f)
+    val heroGenreAlpha = globalBg.genreBlendOpacity.coerceIn(0f, 0.80f)
+    val heroDim = globalBg.dimAlpha.coerceIn(0f, 0.95f)
     val accent = remember(manga.genre) { GenreColorPalette.primaryAccent(manga.genre) }
-    val backdropBrush = remember(manga.genre, genreBlendEnabled) {
-        if (genreBlendEnabled) {
+    val backdropBrush = remember(manga.genre, genreBlendEnabled, heroGenreAlpha) {
+        if (genreBlendEnabled && heroGenreAlpha > 0.005f) {
             GenreColorPalette.composeBackdropBrush(
                 genres = manga.genre,
                 baseColor = GenreColorPalette.ObsidianSurface,
-                blendAlpha = 0.36f,
+                blendAlpha = (heroGenreAlpha * 0.9f).coerceIn(0.05f, 0.65f),
             )
         } else {
             Brush.verticalGradient(
@@ -627,9 +668,9 @@ private fun HeroSpotlightCard(
 
     Surface(
         shape = RoundedCornerShape(22.dp),
-        color = HubCardBg,
+        color = HubCardBg.copy(alpha = heroCardAlpha),
         border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
-        shadowElevation = 10.dp,
+        shadowElevation = if (heroCardAlpha < 0.15f) 0.dp else 10.dp,
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
@@ -641,11 +682,12 @@ private fun HeroSpotlightCard(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .graphicsLayer { alpha = heroCardAlpha }
                     .background(backdropBrush),
             )
 
             AsyncImage(
-                model = ImageRequest.Builder(LocalContext.current)
+                model = ImageRequest.Builder(heroContext)
                     .data(manga)
                     .crossfade(true)
                     .build(),
@@ -653,21 +695,23 @@ private fun HeroSpotlightCard(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxSize()
-                    .blur(12.dp)
-                    .alpha(0.30f),
+                    .blur(globalBg.blurDp.coerceIn(0, 20).dp)
+                    .alpha((1f - heroDim * 0.7f).coerceIn(0.18f, 0.92f)),
             )
 
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.horizontalGradient(
-                            0f to GenreColorPalette.ObsidianBackground.copy(alpha = 0.88f),
-                            0.65f to GenreColorPalette.ObsidianBackground.copy(alpha = 0.62f),
-                            1f to GenreColorPalette.ObsidianBackground.copy(alpha = 0.30f),
+            if (heroDim > 0.005f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.horizontalGradient(
+                                0f to GenreColorPalette.ObsidianBackground.copy(alpha = (heroDim * 1.25f).coerceIn(0f, 0.95f)),
+                                0.65f to GenreColorPalette.ObsidianBackground.copy(alpha = (heroDim * 0.95f).coerceIn(0f, 0.85f)),
+                                1f to GenreColorPalette.ObsidianBackground.copy(alpha = (heroDim * 0.45f).coerceIn(0f, 0.60f)),
+                            ),
                         ),
-                    ),
-            )
+                )
+            }
 
             if (rank != null) {
                 val formattedRank = "#${rank.toString().padStart(2, '0')}"
@@ -822,12 +866,19 @@ private fun ObsidianSwimlaneCard(
     entryRanks: Map<Long, Int>,
     onClickManga: (Long) -> Unit,
     onSeeAll: (() -> Unit)?,
+    categoryId: Long? = null,
+    allCategoryItems: List<LibraryManga> = items,
+    genreBlendEnabled: Boolean = true,
 ) {
     val context = LocalContext.current
     remember(context) {
         AmbientEffectStore.ensureLoaded(context)
         LibraryUiExtrasStore.ensureLoaded(context)
     }
+    remember(context) { CategoryBackgroundStore.ensureLoaded(context) }
+    val globalBg by CategoryBackgroundStore.globalConfig.collectAsState()
+    val categoryBgs by CategoryBackgroundStore.categoryConfigs.collectAsState()
+    val resolvedCardBg = CategoryBackgroundStore.resolve(categoryId, globalBg, categoryBgs)
     val libEffects by AmbientEffectStore.libraryEffects.collectAsState()
     val catEffects by AmbientEffectStore.categoryEffects.collectAsState()
     val mangaEffects by AmbientEffectStore.mangaEffects.collectAsState()
@@ -836,12 +887,24 @@ private fun ObsidianSwimlaneCard(
 
     Surface(
         shape = RoundedCornerShape(20.dp),
-        color = HubCardBg,
-        border = BorderStroke(1.dp, HubCardBorder),
+        color = HubCardBg.copy(alpha = resolvedCardBg.cardOpacity),
+        border = BorderStroke(1.dp, HubCardBorder.copy(alpha = HubCardBorder.alpha * (0.25f + 0.75f * resolvedCardBg.cardOpacity))),
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp),
     ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+        if (categoryId != null) {
+            CategoryBackgroundLayer(
+                categoryId = categoryId,
+                categoryManga = allCategoryItems,
+                activePreset = LibraryUiPreset.CINEMATIC_HUB,
+                genreBlendEnabled = genreBlendEnabled,
+                compact = true,
+                showOnlyIfExplicit = true,
+                modifier = Modifier.matchParentSize(),
+            )
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -986,6 +1049,7 @@ private fun ObsidianSwimlaneCard(
                 }
             }
         }
+        }
     }
 }
 
@@ -999,6 +1063,8 @@ private fun ObsidianFourColumnGridCard(
     entryRanks: Map<Long, Int>,
     onClickManga: (Long) -> Unit,
     onOpenGrid: (() -> Unit)?,
+    categoryId: Long? = null,
+    genreBlendEnabled: Boolean = true,
 ) {
     val columns = 4
     val initialRows = 3 // 12 titles initially
@@ -1013,6 +1079,10 @@ private fun ObsidianFourColumnGridCard(
     val mangaEffects by AmbientEffectStore.mangaEffects.collectAsState()
     val activeLibId by AmbientEffectStore.currentActiveLibraryId.collectAsState()
     val bordersEnabled by LibraryUiExtrasStore.coverBorderEffectsEnabled.collectAsState()
+    remember(context) { CategoryBackgroundStore.ensureLoaded(context) }
+    val globalBg by CategoryBackgroundStore.globalConfig.collectAsState()
+    val categoryBgs by CategoryBackgroundStore.categoryConfigs.collectAsState()
+    val resolvedCardBg = CategoryBackgroundStore.resolve(categoryId, globalBg, categoryBgs)
     val allRows = remember(items) { items.chunked(columns) }
     var visibleRows by remember(title, items.size) { mutableIntStateOf(initialRows) }
     val clampedRows = visibleRows.coerceAtMost(allRows.size)
@@ -1020,12 +1090,24 @@ private fun ObsidianFourColumnGridCard(
 
     Surface(
         shape = RoundedCornerShape(20.dp),
-        color = HubCardBg,
-        border = BorderStroke(1.dp, HubCardBorder),
+        color = HubCardBg.copy(alpha = resolvedCardBg.cardOpacity),
+        border = BorderStroke(1.dp, HubCardBorder.copy(alpha = HubCardBorder.alpha * (0.25f + 0.75f * resolvedCardBg.cardOpacity))),
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp),
     ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+        if (categoryId != null) {
+            CategoryBackgroundLayer(
+                categoryId = categoryId,
+                categoryManga = items,
+                activePreset = LibraryUiPreset.CINEMATIC_HUB,
+                genreBlendEnabled = genreBlendEnabled,
+                compact = true,
+                showOnlyIfExplicit = true,
+                modifier = Modifier.matchParentSize(),
+            )
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1294,6 +1376,7 @@ private fun ObsidianFourColumnGridCard(
                     }
                 }
             }
+        }
         }
     }
 }

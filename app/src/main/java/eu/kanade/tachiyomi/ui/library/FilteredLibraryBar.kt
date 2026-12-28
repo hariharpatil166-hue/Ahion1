@@ -7,7 +7,13 @@ import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import eu.kanade.tachiyomi.ui.theme.LibraryTopBarStyle
+import eu.kanade.presentation.library.components.CategoryBackgroundPickerDialog
+import eu.kanade.presentation.library.components.CategoryBarStyleDialog
+import eu.kanade.tachiyomi.ui.theme.CategoryBarStyleStore
 import eu.kanade.presentation.library.components.LibraryPresetPickerDialog
+import eu.kanade.tachiyomi.ui.theme.CategoryBackgroundStore
+import eu.kanade.tachiyomi.ui.theme.CategoryBgMode
+import tachiyomi.domain.library.model.LibraryManga
 import eu.kanade.tachiyomi.ui.theme.LibraryUiExtrasStore
 import eu.kanade.tachiyomi.ui.theme.LibraryUiPreset
 import eu.kanade.tachiyomi.ui.theme.LibraryUiPresetStore
@@ -158,6 +164,7 @@ internal fun FilteredLibraryDrawer(
     onToggleRankedOnly: () -> Unit,
     onOpenNavBarStyle: () -> Unit = {},
     presetLibraryPreferences: LibraryPreferences? = null,
+    activeCategoryManga: List<LibraryManga> = emptyList(),
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
@@ -166,6 +173,8 @@ internal fun FilteredLibraryDrawer(
         AmbientEffectStore.ensureLoaded(context)
         LibraryUiExtrasStore.ensureLoaded(context)
         LibraryUiPresetStore.ensureLoaded(context)
+        CategoryBackgroundStore.ensureLoaded(context)
+        CategoryBarStyleStore.ensureLoaded(context)
     }
 
     val libEffects by AmbientEffectStore.libraryEffects.collectAsState()
@@ -176,6 +185,9 @@ internal fun FilteredLibraryDrawer(
     val globalPreset by LibraryUiPresetStore.globalPreset.collectAsState()
     val categoryPresets by LibraryUiPresetStore.categoryPresets.collectAsState()
     val showQuickBar by LibraryUiPresetStore.showQuickBar.collectAsState()
+    val globalBg by CategoryBackgroundStore.globalConfig.collectAsState()
+    val categoryBgs by CategoryBackgroundStore.categoryConfigs.collectAsState()
+    val categoryBarCfg by CategoryBarStyleStore.config.collectAsState()
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var renamingLibrary by remember { mutableStateOf<LibraryViewModel.CustomLibrary?>(null) }
@@ -192,6 +204,8 @@ internal fun FilteredLibraryDrawer(
     var showCategoryEffectChooser by remember { mutableStateOf(false) }
     var showPresetPickerDialog by remember { mutableStateOf(false) }
     var showTopBarStyleDialog by remember { mutableStateOf(false) }
+    var showCategoryBgDialog by remember { mutableStateOf(false) }
+    var showCategoryBarDialog by remember { mutableStateOf(false) }
 
     val activeCatObj = remember(allCategories, activeCategoryId) {
         activeCategoryId?.let { id -> allCategories.firstOrNull { it.id == id } }
@@ -604,6 +618,15 @@ internal fun FilteredLibraryDrawer(
                                     onClick = { showPresetPickerDialog = true },
                                 )
                                 HorizontalDivider(color = cardBorder)
+                                val resolvedDrawerBg = CategoryBackgroundStore.resolve(activeCategoryId, globalBg, categoryBgs)
+                                val drawerBgActive = CategoryBackgroundStore.effectiveMode(resolvedDrawerBg, activeResolvedPreset) != CategoryBgMode.OFF
+                                DrawerEffectRow(
+                                    title = "Background & Transparency",
+                                    subtitle = resolvedDrawerBg.summaryLabel(activeResolvedPreset),
+                                    dotColor = if (drawerBgActive) accentBlue else Color(0xFF94A3B8),
+                                    onClick = { showCategoryBgDialog = true },
+                                )
+                                HorizontalDivider(color = cardBorder)
                                 DrawerSwitchRow(
                                     title = "Cinematic Media Hub",
                                     subtitle = "Showcase home & spotlight rows",
@@ -623,6 +646,14 @@ internal fun FilteredLibraryDrawer(
                                     subtitle = "One-tap preset strip inside library",
                                     checked = showQuickBar,
                                     onToggle = { LibraryUiPresetStore.setShowQuickBar(context, !showQuickBar) },
+                                )
+                                HorizontalDivider(color = cardBorder)
+                                DrawerActionRow(
+                                    icon = Icons.Outlined.Category,
+                                    title = "Category Bar Style",
+                                    subtitle = categoryBarCfg.summaryLabel(),
+                                    tint = accentBlue,
+                                    onClick = { showCategoryBarDialog = true },
                                 )
                                 HorizontalDivider(color = cardBorder)
                                 DrawerActionRow(
@@ -748,6 +779,25 @@ internal fun FilteredLibraryDrawer(
                     onToggleCinematicHub()
                 }
             },
+            onOpenBackgroundPicker = { showCategoryBgDialog = true },
+        )
+    }
+
+    if (showCategoryBgDialog) {
+        CategoryBackgroundPickerDialog(
+            onDismissRequest = { showCategoryBgDialog = false },
+            activeCategory = activeCatObj,
+            categoryManga = activeCategoryManga,
+            activePreset = activeResolvedPreset,
+            genreBlendEnabled = genreBlendEnabled,
+        )
+    }
+
+    if (showCategoryBarDialog) {
+        CategoryBarStyleDialog(
+            onDismissRequest = { showCategoryBarDialog = false },
+            activePreset = activeResolvedPreset,
+            activeCategoryId = activeCategoryId,
         )
     }
 
@@ -1622,6 +1672,12 @@ internal fun FilteredLibraryTopBar(
     hasActiveFilters: Boolean = false,
     activePreset: LibraryUiPreset = LibraryUiPreset.CLASSIC,
     inlineCategoryBar: (@Composable () -> Unit)? = null,
+    barOpacity: Float? = null,
+    forceInlineCapsule: Boolean = false,
+    inlineIconsOnLeft: Boolean? = null,
+    inlineCapsuleCornerDp: Int? = null,
+    inlineShowBorder: Boolean = true,
+    inlineNoContainer: Boolean = false,
     toolbar: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
@@ -1632,16 +1688,20 @@ internal fun FilteredLibraryTopBar(
     var showStatusDialog by remember { mutableStateOf(false) }
     val isClassic = activePreset == LibraryUiPreset.CLASSIC || activePreset.isFullHub
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val topBarGlass = if (isClassic) {
-        if (isDark) Color(0xE00D1017) else MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)
+    val baseGlass = if (isClassic) {
+        if (isDark) Color(0xFF0D1017) else MaterialTheme.colorScheme.surface
     } else {
-        activePreset.spec.tabSurface
+        activePreset.spec.tabSurface.copy(alpha = 1f)
     }
-    val topBarBorder = if (isClassic) {
-        if (isDark) Color(0xFF38BDF8).copy(alpha = 0.24f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+    val effectiveOpacity = (barOpacity ?: if (isClassic) if (isDark) 0.88f else 0.95f else activePreset.spec.tabSurface.alpha).coerceIn(0f, 1f)
+    val borderScale = (0.25f + 0.75f * effectiveOpacity).coerceIn(0f, 1f)
+    val topBarGlass = baseGlass.copy(alpha = effectiveOpacity)
+    val rawBorder = if (isClassic) {
+        if (isDark) Color(0xFF38BDF8).copy(alpha = 0.28f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.50f)
     } else {
         activePreset.spec.tabBorder
     }
+    val topBarBorder = rawBorder.copy(alpha = rawBorder.alpha * borderScale)
     val accentBlue = if (isClassic) {
         if (isDark) Color(0xFF38BDF8) else MaterialTheme.colorScheme.primary
     } else {
@@ -1652,11 +1712,17 @@ internal fun FilteredLibraryTopBar(
     } else {
         activePreset.spec.onSurface
     }
-    val capsuleCorner = if (isClassic) 22.dp else activePreset.spec.tabCornerDp.coerceAtLeast(2).dp
-    val capsuleElevation = if (activePreset.spec.disableAnimations) 0.dp else 6.dp
+    val capsuleCorner = (inlineCapsuleCornerDp ?: if (isClassic) 22 else activePreset.spec.tabCornerDp.coerceAtLeast(2)).dp
+    val capsuleElevation = if (activePreset.spec.disableAnimations || effectiveOpacity < 0.12f) 0.dp else 6.dp
+    val useInlineCapsule = !selectionMode && !isSearching && (
+        forceInlineCapsule ||
+            topBarStyle == LibraryTopBarStyle.CORNER_RIGHT ||
+            topBarStyle == LibraryTopBarStyle.CORNER_LEFT
+        )
+    val iconsOnLeft = inlineIconsOnLeft ?: (topBarStyle == LibraryTopBarStyle.CORNER_LEFT)
 
     Column(modifier = Modifier.fillMaxWidth()) {
-        if (!selectionMode && !isSearching && (topBarStyle == LibraryTopBarStyle.CORNER_RIGHT || topBarStyle == LibraryTopBarStyle.CORNER_LEFT)) {
+        if (useInlineCapsule) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1669,7 +1735,7 @@ internal fun FilteredLibraryTopBar(
                     Surface(
                         shape = RoundedCornerShape(capsuleCorner),
                         color = topBarGlass,
-                        border = BorderStroke(1.dp, topBarBorder),
+                        border = if (inlineShowBorder) BorderStroke(1.dp, topBarBorder) else null,
                         shadowElevation = capsuleElevation,
                     ) {
                         Row(
@@ -1726,20 +1792,31 @@ internal fun FilteredLibraryTopBar(
 
                 val categorySlot: @Composable () -> Unit = {
                     if (inlineCategoryBar != null) {
-                        Surface(
-                            shape = RoundedCornerShape(capsuleCorner),
-                            color = topBarGlass,
-                            border = BorderStroke(1.dp, topBarBorder),
-                            shadowElevation = capsuleElevation,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(44.dp),
-                        ) {
+                        if (inlineNoContainer) {
                             Box(
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp),
                                 contentAlignment = Alignment.CenterStart,
                             ) {
                                 inlineCategoryBar()
+                            }
+                        } else {
+                            Surface(
+                                shape = RoundedCornerShape(capsuleCorner),
+                                color = topBarGlass,
+                                border = if (inlineShowBorder) BorderStroke(1.dp, topBarBorder) else null,
+                                shadowElevation = capsuleElevation,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentAlignment = Alignment.CenterStart,
+                                ) {
+                                    inlineCategoryBar()
+                                }
                             }
                         }
                     } else {
@@ -1747,7 +1824,7 @@ internal fun FilteredLibraryTopBar(
                     }
                 }
 
-                if (topBarStyle == LibraryTopBarStyle.CORNER_LEFT) {
+                if (iconsOnLeft) {
                     fourIconCapsule()
                     categorySlot()
                 } else {
@@ -1764,9 +1841,9 @@ internal fun FilteredLibraryTopBar(
             }
             Surface(
                 shape = barShape,
-                color = if (topBarStyle == LibraryTopBarStyle.FLOATING_CARD && isDark) Color(0xF0141823) else topBarGlass,
-                border = BorderStroke(1.dp, topBarBorder),
-                shadowElevation = if (isFloating) 10.dp else 6.dp,
+                color = if (topBarStyle == LibraryTopBarStyle.FLOATING_CARD && isDark) Color(0xFF141823).copy(alpha = effectiveOpacity) else topBarGlass,
+                border = if (inlineShowBorder) BorderStroke(1.dp, topBarBorder) else null,
+                shadowElevation = if (effectiveOpacity < 0.12f) 0.dp else if (isFloating) 10.dp else 6.dp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .then(if (isFloating) Modifier.padding(horizontal = 12.dp, vertical = 4.dp) else Modifier),

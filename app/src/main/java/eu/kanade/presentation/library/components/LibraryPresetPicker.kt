@@ -57,6 +57,10 @@ import androidx.compose.ui.unit.sp
 import eu.kanade.tachiyomi.ui.theme.AmbientEffectPickerDialog
 import eu.kanade.tachiyomi.ui.theme.AmbientEffectStore
 import eu.kanade.tachiyomi.ui.theme.AmbientEffectType
+import eu.kanade.tachiyomi.ui.theme.CategoryBackgroundStore
+import eu.kanade.tachiyomi.ui.theme.CategoryBarStyleStore
+import eu.kanade.tachiyomi.ui.theme.CategoryBgMode
+import kotlin.math.roundToInt
 import eu.kanade.tachiyomi.ui.theme.CinematicUiStore
 import eu.kanade.tachiyomi.ui.theme.EffectIntensity
 import eu.kanade.tachiyomi.ui.theme.LibraryPresetCanvasDecoration
@@ -67,6 +71,7 @@ import eu.kanade.tachiyomi.ui.theme.LibraryUiPreset
 import eu.kanade.tachiyomi.ui.theme.LibraryUiPresetStore
 import tachiyomi.domain.category.model.Category
 import tachiyomi.domain.library.model.LibraryDisplayMode
+import tachiyomi.domain.library.model.LibraryManga
 import tachiyomi.domain.library.service.LibraryPreferences
 
 @Composable
@@ -77,8 +82,14 @@ fun LibraryPresetQuickBar(
     onSelectPreset: (LibraryUiPreset) -> Unit,
     onOpenPicker: () -> Unit,
     modifier: Modifier = Modifier,
+    hasCustomBackground: Boolean = false,
+    onOpenBackgroundPicker: (() -> Unit)? = null,
+    onOpenCategoryBarPicker: (() -> Unit)? = null,
+    barOpacity: Float = 0.80f,
 ) {
     val spec = activePreset.spec
+    val clampedOpacity = barOpacity.coerceIn(0f, 1f)
+    val borderScale = (0.25f + 0.75f * clampedOpacity).coerceIn(0f, 1f)
     val isCommuter = activePreset == LibraryUiPreset.COMMUTER_EXPRESS
     val pillHeight = if (isCommuter) 38.dp else 30.dp
     val cornerRadius = when (activePreset) {
@@ -131,14 +142,71 @@ fun LibraryPresetQuickBar(
             }
         }
 
+        if (onOpenBackgroundPicker != null) {
+            Surface(
+                shape = RoundedCornerShape(cornerRadius),
+                color = if (hasCustomBackground) {
+                    spec.primary.copy(alpha = (if (spec.isDark) 0.20f else 0.14f) * (0.4f + 0.6f * clampedOpacity))
+                } else {
+                    spec.tabSurface.copy(alpha = clampedOpacity)
+                },
+                border = BorderStroke(
+                    1.dp,
+                    if (hasCustomBackground) spec.primary.copy(alpha = 0.7f) else spec.tabBorder.copy(alpha = spec.tabBorder.alpha * borderScale),
+                ),
+                modifier = Modifier
+                    .height(pillHeight)
+                    .clip(RoundedCornerShape(cornerRadius))
+                    .clickable(onClick = onOpenBackgroundPicker),
+            ) {
+                Box(
+                    modifier = Modifier.padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = if (hasCustomBackground) "BG •" else "BG",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (hasCustomBackground) spec.primary else spec.onSurface,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+
+        if (onOpenCategoryBarPicker != null) {
+            Surface(
+                shape = RoundedCornerShape(cornerRadius),
+                color = spec.tabSurface.copy(alpha = clampedOpacity),
+                border = BorderStroke(1.dp, spec.tabBorder.copy(alpha = spec.tabBorder.alpha * borderScale)),
+                modifier = Modifier
+                    .height(pillHeight)
+                    .clip(RoundedCornerShape(cornerRadius))
+                    .clickable(onClick = onOpenCategoryBarPicker),
+            ) {
+                Box(
+                    modifier = Modifier.padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "Tabs",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = spec.onSurface,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+
         presets.forEach { preset ->
             val selected = preset == activePreset
             Surface(
                 shape = RoundedCornerShape(cornerRadius),
-                color = if (selected) spec.primary else spec.tabSurface,
+                color = if (selected) spec.primary else spec.tabSurface.copy(alpha = clampedOpacity),
                 border = BorderStroke(
                     width = 1.dp,
-                    color = if (selected) spec.primary else spec.tabBorder,
+                    color = if (selected) spec.primary else spec.tabBorder.copy(alpha = spec.tabBorder.alpha * borderScale),
                 ),
                 modifier = Modifier
                     .height(pillHeight)
@@ -178,6 +246,7 @@ fun LibraryPresetPickerDialog(
     activeCategory: Category? = null,
     allowCinematicHub: Boolean = true,
     onSelectCinematicHub: (() -> Unit)? = null,
+    onOpenBackgroundPicker: (() -> Unit)? = null,
 ) {
     AlertDialog(
         onDismissRequest = onDismissRequest,
@@ -204,6 +273,12 @@ fun LibraryPresetPickerDialog(
                             onSelectCinematicHub?.invoke()
                             onDismissRequest()
                         },
+                        onOpenBackgroundPicker = onOpenBackgroundPicker?.let { open ->
+                            {
+                                onDismissRequest()
+                                open()
+                            }
+                        },
                     )
                 }
             }
@@ -222,6 +297,7 @@ fun LibraryPresetSettingsSection(
     activeCategory: Category?,
     allowCinematicHub: Boolean = true,
     onSelectCinematicHub: (() -> Unit)? = null,
+    onOpenBackgroundPicker: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     remember(context) {
@@ -358,6 +434,54 @@ fun LibraryPresetSettingsSection(
             }
         }
 
+        if (onOpenBackgroundPicker != null) {
+            val bgContext = LocalContext.current
+            remember(bgContext) { CategoryBackgroundStore.ensureLoaded(bgContext) }
+            val globalBg by CategoryBackgroundStore.globalConfig.collectAsState()
+            val catBgs by CategoryBackgroundStore.categoryConfigs.collectAsState()
+            val resolvedBg = CategoryBackgroundStore.resolve(activeCategory?.id, globalBg, catBgs)
+            val isActive = CategoryBackgroundStore.effectiveMode(resolvedBg, selectedPreset) != CategoryBgMode.OFF
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(
+                    1.dp,
+                    if (isActive) selectedPreset.spec.primary.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(onClick = onOpenBackgroundPicker),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Category Background / Slideshow",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            text = resolvedBg.summaryLabel(selectedPreset),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (isActive) selectedPreset.spec.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+
         if (libraryPreferences != null && selectedPreset != LibraryUiPreset.CLASSIC && !selectedPreset.isFullHub) {
             TextButton(
                 onClick = { LibraryUiPresetStore.applyRecommendedLayout(selectedPreset, libraryPreferences) },
@@ -415,6 +539,7 @@ fun LibraryQuickEffectsSection(
     activeLibraryName: String,
     allCategories: List<Category>,
     activeCategory: Category? = null,
+    activeCategoryManga: List<LibraryManga> = emptyList(),
     cinematicHubEnabled: Boolean? = null,
     genreBlendEnabled: Boolean? = null,
     onToggleCinematicHub: (() -> Unit)? = null,
@@ -426,7 +551,21 @@ fun LibraryQuickEffectsSection(
         AmbientEffectStore.ensureLoaded(context)
         LibraryUiExtrasStore.ensureLoaded(context)
         CinematicUiStore.ensureLoaded(context)
+        CategoryBackgroundStore.ensureLoaded(context)
+        LibraryUiPresetStore.ensureLoaded(context)
+        CategoryBarStyleStore.ensureLoaded(context)
     }
+    val globalBg by CategoryBackgroundStore.globalConfig.collectAsState()
+    val catBgs by CategoryBackgroundStore.categoryConfigs.collectAsState()
+    val globalPreset by LibraryUiPresetStore.globalPreset.collectAsState()
+    val catPresets by LibraryUiPresetStore.categoryPresets.collectAsState()
+    val categoryBarCfg by CategoryBarStyleStore.config.collectAsState()
+    val activePresetForBg = remember(activeCategory?.id, globalPreset, catPresets) {
+        LibraryUiPresetStore.resolveForCategory(activeCategory?.id, globalPreset, catPresets)
+    }
+    val resolvedBg = CategoryBackgroundStore.resolve(activeCategory?.id, globalBg, catBgs)
+    var showCategoryBgDialog by remember { mutableStateOf(false) }
+    var showCategoryBarDialog by remember { mutableStateOf(false) }
 
     val storeHubEnabled by CinematicUiStore.cinematicHubEnabled.collectAsState()
     val storeGenreBlend by CinematicUiStore.genreBlendEnabled.collectAsState()
@@ -511,6 +650,24 @@ fun LibraryQuickEffectsSection(
         )
 
         QuickClickRow(
+            title = "Background & Transparency",
+            subtitle = resolvedBg.summaryLabel(activePresetForBg),
+            dotColor = if (CategoryBackgroundStore.effectiveMode(resolvedBg, activePresetForBg) != CategoryBgMode.OFF) {
+                accent
+            } else {
+                Color(0xFF94A3B8)
+            },
+            onClick = { showCategoryBgDialog = true },
+        )
+
+        QuickClickRow(
+            title = "Category Bar Style",
+            subtitle = categoryBarCfg.summaryLabel(),
+            dotColor = accent,
+            onClick = { showCategoryBarDialog = true },
+        )
+
+        QuickClickRow(
             title = "Top Bar Style",
             subtitle = topBarStyle.label,
             dotColor = accent,
@@ -584,6 +741,24 @@ fun LibraryQuickEffectsSection(
                 }
             }
         }
+    }
+
+    if (showCategoryBgDialog) {
+        CategoryBackgroundPickerDialog(
+            onDismissRequest = { showCategoryBgDialog = false },
+            activeCategory = activeCategory,
+            categoryManga = activeCategoryManga,
+            activePreset = activePresetForBg,
+            genreBlendEnabled = isGenreOn,
+        )
+    }
+
+    if (showCategoryBarDialog) {
+        CategoryBarStyleDialog(
+            onDismissRequest = { showCategoryBarDialog = false },
+            activePreset = activePresetForBg,
+            activeCategoryId = activeCategory?.id,
+        )
     }
 
     if (showTopBarDialog) {
@@ -903,9 +1078,9 @@ private fun LibraryPresetMiniPreview(
                     }
                 }
 
-                if (preset.isFullHub) {
+                if (preset.isFullHub || preset.spec.autoCoverBackdrop) {
                     Text(
-                        text = "HUB",
+                        text = if (preset.isFullHub) "HUB" else "GLASS",
                         fontSize = 8.sp,
                         fontWeight = FontWeight.Bold,
                         color = spec.onPrimary,
