@@ -141,6 +141,9 @@ data object NovelsTab : Tab {
         val libEffects by AmbientEffectStore.libraryEffects.collectAsState()
         val catEffects by AmbientEffectStore.categoryEffects.collectAsState()
         val effectIntensity by AmbientEffectStore.intensity.collectAsState()
+        LaunchedEffect(state.activeLibrary) {
+            AmbientEffectStore.currentActiveLibraryId.value = state.activeLibrary
+        }
         val activeAmbientEffect = remember(state.activeLibrary, state.activeCategory, libEffects, catEffects) {
             AmbientEffectStore.resolveEffect(
                 libraryId = state.activeLibrary,
@@ -262,6 +265,10 @@ data object NovelsTab : Tab {
                                 snackbarHostState.showSnackbar(msg)
                             }
                         },
+                        onOpenSearch = { viewModel.search("") },
+                        onOpenFilter = viewModel::showSettingsDialog,
+                        onQuickRefresh = { viewModel.reloadLibraryFromDB() },
+                        hasActiveFilters = state.hasActiveFilters || state.crossLibraryCategoryId != null || state.statusFilter != null || state.rankedOnly,
                     ) {
                         LibraryToolbar(
                         hasActiveFilters = state.hasActiveFilters,
@@ -465,6 +472,15 @@ data object NovelsTab : Tab {
                     onDismissRequest = onDismissRequest,
                     viewModel = settingsViewModel,
                     category = state.activeCategory,
+                    allCategories = state.allTypeCategories,
+                    crossLibraryCategoryId = state.crossLibraryCategoryId,
+                    statusFilter = state.statusFilter,
+                    sortByRank = state.sortByRank,
+                    rankedOnly = state.rankedOnly,
+                    onSelectCrossLibraryCategory = viewModel::setCrossLibraryCategoryFilter,
+                    onSelectStatusFilter = viewModel::setStatusFilter,
+                    onToggleSortByRank = viewModel::toggleSortByRank,
+                    onToggleRankedOnly = viewModel::toggleRankedOnly,
                 )
             }
             is LibraryViewModel.Dialog.ChangeLibrary -> {

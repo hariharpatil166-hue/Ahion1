@@ -1,5 +1,30 @@
 package eu.kanade.presentation.more.settings.screen
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import eu.kanade.tachiyomi.ui.home.HomeScreen
+import eu.kanade.tachiyomi.ui.theme.AmbientEffectPickerDialog
+import eu.kanade.tachiyomi.ui.theme.AmbientEffectStore
+import eu.kanade.tachiyomi.ui.theme.AmbientEffectType
+import eu.kanade.tachiyomi.ui.theme.CinematicUiStore
+import eu.kanade.tachiyomi.ui.theme.EffectIntensity
+import eu.kanade.tachiyomi.ui.theme.LibraryTopBarStyle
+import eu.kanade.tachiyomi.ui.theme.LibraryUiExtrasStore
 import android.app.Activity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
@@ -48,8 +73,155 @@ object SettingsAppearanceScreen : SearchableSettings {
 
         return listOf(
             getThemeGroup(uiPreferences = uiPreferences),
+            getEffectsAndUiGroup(),
             getDisplayGroup(uiPreferences = uiPreferences),
             getLibraryLayoutGroup(libraryPreferences = libraryPreferences),
+        )
+    }
+
+
+    @Composable
+    private fun getEffectsAndUiGroup(): Preference.PreferenceGroup {
+        val context = LocalContext.current
+        remember(context) {
+            AmbientEffectStore.ensureLoaded(context)
+            CinematicUiStore.ensureLoaded(context)
+            LibraryUiExtrasStore.ensureLoaded(context)
+        }
+
+        val activeLibId by AmbientEffectStore.currentActiveLibraryId.collectAsState()
+        val libEffects by AmbientEffectStore.libraryEffects.collectAsState()
+        val effectIntensity by AmbientEffectStore.intensity.collectAsState()
+        val cinematicHubEnabled by CinematicUiStore.cinematicHubEnabled.collectAsState()
+        val genreBlendEnabled by CinematicUiStore.genreBlendEnabled.collectAsState()
+        val topBarStyle by LibraryUiExtrasStore.topBarStyle.collectAsState()
+        val coverBordersEnabled by LibraryUiExtrasStore.coverBorderEffectsEnabled.collectAsState()
+
+        var showEffectPicker by remember { mutableStateOf(false) }
+        var showIntensityDialog by remember { mutableStateOf(false) }
+        var showTopBarDialog by remember { mutableStateOf(false) }
+
+        if (showEffectPicker) {
+            AmbientEffectPickerDialog(
+                title = "Library Ambient Effect",
+                subtitle = "40 realistic & atmospheric effects",
+                selected = libEffects[activeLibId] ?: AmbientEffectType.NONE,
+                allowInherit = false,
+                onSelect = { chosen ->
+                    AmbientEffectStore.setLibraryEffect(context, activeLibId, chosen ?: AmbientEffectType.NONE)
+                },
+                onDismiss = { showEffectPicker = false },
+            )
+        }
+
+        if (showIntensityDialog) {
+            AlertDialog(
+                onDismissRequest = { showIntensityDialog = false },
+                title = { Text("Effect Intensity") },
+                text = {
+                    Column {
+                        EffectIntensity.entries.forEach { level ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        AmbientEffectStore.setIntensity(context, level)
+                                        showIntensityDialog = false
+                                    }
+                                    .padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                RadioButton(selected = effectIntensity == level, onClick = null)
+                                Spacer(Modifier.width(10.dp))
+                                Text(level.label, style = MaterialTheme.typography.bodyLarge)
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showIntensityDialog = false }) { Text("Close") }
+                },
+            )
+        }
+
+        if (showTopBarDialog) {
+            AlertDialog(
+                onDismissRequest = { showTopBarDialog = false },
+                title = { Text("Library Top Bar Style") },
+                text = {
+                    Column {
+                        LibraryTopBarStyle.entries.forEach { style ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        LibraryUiExtrasStore.setTopBarStyle(context, style)
+                                        showTopBarDialog = false
+                                    }
+                                    .padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                RadioButton(selected = topBarStyle == style, onClick = null)
+                                Spacer(Modifier.width(10.dp))
+                                Column {
+                                    Text(style.label, style = MaterialTheme.typography.bodyLarge)
+                                    Text(
+                                        style.subtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showTopBarDialog = false }) { Text("Close") }
+                },
+            )
+        }
+
+        val currentEffectLabel = (libEffects[activeLibId] ?: AmbientEffectType.NONE).label
+
+        return Preference.PreferenceGroup(
+            title = "Effects & UI",
+            preferenceItems = listOf(
+                Preference.PreferenceItem.TextPreference(
+                    title = "Ambient Effect (40 Effects)",
+                    subtitle = "Active library: $currentEffectLabel",
+                    onClick = { showEffectPicker = true },
+                ),
+                Preference.PreferenceItem.TextPreference(
+                    title = "Effect Intensity",
+                    subtitle = effectIntensity.label,
+                    onClick = { showIntensityDialog = true },
+                ),
+                Preference.PreferenceItem.TextPreference(
+                    title = "Manga Cover Effect Borders",
+                    subtitle = if (coverBordersEnabled) "Enabled — animated effect rims on covers" else "Disabled",
+                    onClick = { LibraryUiExtrasStore.setCoverBorderEffectsEnabled(context, !coverBordersEnabled) },
+                ),
+                Preference.PreferenceItem.TextPreference(
+                    title = "Cinematic Media Hub",
+                    subtitle = if (cinematicHubEnabled) "Active (or tap center Home icon)" else "Grid View active",
+                    onClick = { CinematicUiStore.setCinematicHubEnabled(context, !cinematicHubEnabled) },
+                ),
+                Preference.PreferenceItem.TextPreference(
+                    title = "Genre-Blended Hero Backdrops",
+                    subtitle = if (genreBlendEnabled) "Enabled" else "Disabled",
+                    onClick = { CinematicUiStore.setGenreBlendEnabled(context, !genreBlendEnabled) },
+                ),
+                Preference.PreferenceItem.TextPreference(
+                    title = "Top Bar Style",
+                    subtitle = topBarStyle.label,
+                    onClick = { showTopBarDialog = true },
+                ),
+                Preference.PreferenceItem.TextPreference(
+                    title = "Bottom Navigation Bar Style",
+                    subtitle = "Floating, Left/Right Corner, Docked, or Scorecard Bubble",
+                    onClick = { HomeScreen.openNavBarStyleDialog() },
+                ),
+            ),
         )
     }
 

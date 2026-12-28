@@ -2,6 +2,22 @@
 
 package eu.kanade.presentation.library.components
 
+import eu.kanade.tachiyomi.ui.theme.AmbientEffectStore
+import eu.kanade.tachiyomi.ui.theme.AmbientEffectType
+import eu.kanade.tachiyomi.ui.theme.LibraryUiExtrasStore
+import eu.kanade.tachiyomi.ui.theme.MangaCoverEffectBorder
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.PagerSnapDistance
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.util.lerp
+import kotlin.math.absoluteValue
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -236,11 +252,35 @@ internal fun CinematicLibraryHub(
                     }
                 },
             ) {
+                val ytMusicFling = PagerDefaults.flingBehavior(
+                    state = pagerState,
+                    pagerSnapDistance = PagerSnapDistance.atMost(1),
+                    snapPositionalThreshold = 0.22f,
+                    snapAnimationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow,
+                    ),
+                )
                 HorizontalPager(
                     state = pagerState,
                     modifier = Modifier.fillMaxSize(),
                     beyondViewportPageCount = 1,
+                    pageSpacing = 14.dp,
+                    flingBehavior = ytMusicFling,
                 ) { pageIndex ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val rawOffset = (pagerState.currentPage - pageIndex) + pagerState.currentPageOffsetFraction
+                                val absOffset = rawOffset.absoluteValue.coerceIn(0f, 1f)
+                                val scale = lerp(0.92f, 1f, 1f - absOffset)
+                                scaleX = scale
+                                scaleY = scale
+                                alpha = lerp(0.45f, 1f, 1f - absOffset)
+                                translationX = rawOffset * size.width * 0.06f
+                            },
+                    ) {
                     if (pageIndex == 0) {
                         HomeHubPage(
                             lastSeenItem = lastSeenItem,
@@ -284,6 +324,7 @@ internal fun CinematicLibraryHub(
                                 onOpenGridForLibrary = { onSeeAllLibrary(lib.id) },
                             )
                         }
+                    }
                     }
                 }
             }
@@ -481,27 +522,27 @@ private fun SingleLibraryHubPage(
             categoryGroups.forEach { (cat, catItems) ->
                 val catName = if (cat.isSystemCategory) "Default" else cat.name
                 item(key = "lib_${library.id}_cat_${cat.id}") {
-                    ObsidianSwimlaneCard(
+                    ObsidianFourColumnGridCard(
                         title = catName,
                         subtitle = "${catItems.size} titles",
                         accent = HubAccentBlue,
-                        items = catItems.take(30),
+                        items = catItems,
                         entryRanks = entryRanks,
                         onClickManga = onClickManga,
-                        onSeeAll = onOpenGridForLibrary,
+                        onOpenGrid = onOpenGridForLibrary,
                     )
                 }
             }
         } else if (items.isNotEmpty()) {
             item(key = "lib_${library.id}_all_card") {
-                ObsidianSwimlaneCard(
+                ObsidianFourColumnGridCard(
                     title = library.name,
                     subtitle = "${items.size} titles",
                     accent = HubAccentBlue,
-                    items = items.take(30),
+                    items = items,
                     entryRanks = entryRanks,
                     onClickManga = onClickManga,
-                    onSeeAll = onOpenGridForLibrary,
+                    onOpenGrid = onOpenGridForLibrary,
                 )
             }
         } else {
@@ -782,6 +823,17 @@ private fun ObsidianSwimlaneCard(
     onClickManga: (Long) -> Unit,
     onSeeAll: (() -> Unit)?,
 ) {
+    val context = LocalContext.current
+    remember(context) {
+        AmbientEffectStore.ensureLoaded(context)
+        LibraryUiExtrasStore.ensureLoaded(context)
+    }
+    val libEffects by AmbientEffectStore.libraryEffects.collectAsState()
+    val catEffects by AmbientEffectStore.categoryEffects.collectAsState()
+    val mangaEffects by AmbientEffectStore.mangaEffects.collectAsState()
+    val activeLibId by AmbientEffectStore.currentActiveLibraryId.collectAsState()
+    val bordersEnabled by LibraryUiExtrasStore.coverBorderEffectsEnabled.collectAsState()
+
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = HubCardBg,
@@ -852,6 +904,18 @@ private fun ObsidianSwimlaneCard(
                 ) { libManga ->
                     val manga = libManga.manga
                     val rank = entryRanks[manga.id]
+                    val borderEffect = if (bordersEnabled) {
+                        AmbientEffectStore.resolveEffect(
+                            libraryId = activeLibId,
+                            categoryIds = libManga.categories,
+                            mangaId = manga.id,
+                            libMap = libEffects,
+                            catMap = catEffects,
+                            mangaMap = mangaEffects,
+                        )
+                    } else {
+                        AmbientEffectType.NONE
+                    }
                     Column(
                         modifier = Modifier
                             .width(112.dp)
@@ -874,6 +938,13 @@ private fun ObsidianSwimlaneCard(
                                     lastModified = manga.coverLastModified,
                                 ),
                             )
+                            if (borderEffect != AmbientEffectType.NONE) {
+                                MangaCoverEffectBorder(
+                                    effect = borderEffect,
+                                    cornerRadius = 12.dp,
+                                    modifier = Modifier.matchParentSize(),
+                                )
+                            }
                             if (libManga.unreadCount > 0L) {
                                 Surface(
                                     shape = RoundedCornerShape(6.dp),
@@ -911,6 +982,315 @@ private fun ObsidianSwimlaneCard(
                             overflow = TextOverflow.Ellipsis,
                             lineHeight = 16.sp,
                         )
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun ObsidianFourColumnGridCard(
+    title: String,
+    subtitle: String,
+    accent: Color,
+    items: List<LibraryManga>,
+    entryRanks: Map<Long, Int>,
+    onClickManga: (Long) -> Unit,
+    onOpenGrid: (() -> Unit)?,
+) {
+    val columns = 4
+    val initialRows = 3 // 12 titles initially
+    val stepRows = 4    // +16 titles per slide-down tap
+    val context = LocalContext.current
+    remember(context) {
+        AmbientEffectStore.ensureLoaded(context)
+        LibraryUiExtrasStore.ensureLoaded(context)
+    }
+    val libEffects by AmbientEffectStore.libraryEffects.collectAsState()
+    val catEffects by AmbientEffectStore.categoryEffects.collectAsState()
+    val mangaEffects by AmbientEffectStore.mangaEffects.collectAsState()
+    val activeLibId by AmbientEffectStore.currentActiveLibraryId.collectAsState()
+    val bordersEnabled by LibraryUiExtrasStore.coverBorderEffectsEnabled.collectAsState()
+    val allRows = remember(items) { items.chunked(columns) }
+    var visibleRows by remember(title, items.size) { mutableIntStateOf(initialRows) }
+    val clampedRows = visibleRows.coerceAtMost(allRows.size)
+    val remainingCount = (items.size - clampedRows * columns).coerceAtLeast(0)
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = HubCardBg,
+        border = BorderStroke(1.dp, HubCardBorder),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow,
+                    ),
+                )
+                .padding(vertical = 14.dp, horizontal = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // Card Header
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .height(22.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(accent),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.55f),
+                        )
+                    }
+                }
+                if (onOpenGrid != null) {
+                    TextButton(onClick = onOpenGrid) {
+                        Text(
+                            text = "Grid →",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = HubAccentBlue,
+                        )
+                    }
+                }
+            }
+
+            // 4-Column Manga Rows
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                for (rowIdx in 0 until clampedRows) {
+                    val rowItems = allRows[rowIdx]
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        rowItems.forEach { libManga ->
+                            val manga = libManga.manga
+                            val rank = entryRanks[manga.id]
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onClickManga(manga.id) },
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(MangaCover.Book.ratio)
+                                        .clip(RoundedCornerShape(10.dp)),
+                                ) {
+                                    MangaCover.Book(
+                                        data = MangaCoverModel(
+                                            mangaId = manga.id,
+                                            sourceId = manga.source,
+                                            isMangaFavorite = manga.favorite,
+                                            url = manga.thumbnailUrl,
+                                            lastModified = manga.coverLastModified,
+                                        ),
+                                        contentDescription = manga.title,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                    val tileBorderEffect = if (bordersEnabled) {
+                                        AmbientEffectStore.resolveEffect(
+                                            libraryId = activeLibId,
+                                            categoryIds = libManga.categories,
+                                            mangaId = manga.id,
+                                            libMap = libEffects,
+                                            catMap = catEffects,
+                                            mangaMap = mangaEffects,
+                                        )
+                                    } else {
+                                        AmbientEffectType.NONE
+                                    }
+                                    if (tileBorderEffect != AmbientEffectType.NONE) {
+                                        MangaCoverEffectBorder(
+                                            effect = tileBorderEffect,
+                                            cornerRadius = 10.dp,
+                                            modifier = Modifier.matchParentSize(),
+                                        )
+                                    }
+                                    if (rank != null) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = Color(0xD90B0C10),
+                                            border = BorderStroke(1.dp, HubAccentBlue.copy(alpha = 0.65f)),
+                                            modifier = Modifier
+                                                .align(Alignment.TopStart)
+                                                .padding(4.dp),
+                                        ) {
+                                            Text(
+                                                text = "#$rank",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = HubAccentBlue,
+                                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                                            )
+                                        }
+                                    }
+                                    if (libManga.unreadCount > 0) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = HubAccentBlue,
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(4.dp),
+                                        ) {
+                                            Text(
+                                                text = libManga.unreadCount.toString(),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFF06131D),
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.height(5.dp))
+                                Text(
+                                    text = manga.title,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontSize = 11.sp,
+                                    lineHeight = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Color.White.copy(alpha = 0.90f),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        // Pad incomplete final row so cards keep exact 4-column width
+                        repeat(columns - rowItems.size) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+
+            // Slide-Down "Show More" / "Show All" / "Show Less" Controls
+            if (remainingCount > 0 || visibleRows > initialRows) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (remainingCount > 0) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = HubAccentBlue.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, HubAccentBlue.copy(alpha = 0.40f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { visibleRows = (visibleRows + stepRows).coerceAtMost(allRows.size) },
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 9.dp, horizontal = 12.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "Show more ($remainingCount left)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = HubAccentBlue,
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Icon(
+                                    imageVector = Icons.Outlined.KeyboardArrowDown,
+                                    contentDescription = null,
+                                    tint = HubAccentBlue,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                        if (remainingCount > stepRows * columns) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = Color.White.copy(alpha = 0.06f),
+                                border = BorderStroke(1.dp, HubCardBorder),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { visibleRows = allRows.size },
+                            ) {
+                                Text(
+                                    text = "All",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White.copy(alpha = 0.85f),
+                                    modifier = Modifier.padding(vertical = 9.dp, horizontal = 14.dp),
+                                )
+                            }
+                        }
+                    } else if (visibleRows > initialRows) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color.White.copy(alpha = 0.06f),
+                            border = BorderStroke(1.dp, HubCardBorder),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { visibleRows = initialRows },
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 9.dp, horizontal = 12.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "Show less",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White.copy(alpha = 0.80f),
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Icon(
+                                    imageVector = Icons.Outlined.KeyboardArrowUp,
+                                    contentDescription = null,
+                                    tint = Color.White.copy(alpha = 0.80f),
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }

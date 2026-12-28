@@ -2,6 +2,8 @@
 
 package eu.kanade.tachiyomi.ui.home
 
+import androidx.compose.material.icons.outlined.Home
+import eu.kanade.tachiyomi.ui.theme.CinematicUiStore
 import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -128,6 +130,8 @@ import tachiyomi.presentation.core.util.collectAsState
 enum class NavBarPlacement(val label: String, val subtitle: String) {
     FLOATING_BUBBLE("Floating Bubble (Scorecard)", "Draggable glass pill; tap to expand, long-press for Secret Library"),
     BOTTOM_FLOATING("Bottom (Floating)", "Floating pill hovering above the bottom"),
+    BOTTOM_LEFT_CORNER("Bottom Left Corner", "Compact floating bar anchored to the bottom-left corner"),
+    BOTTOM_RIGHT_CORNER("Bottom Right Corner", "Compact floating bar anchored to the bottom-right corner"),
     BOTTOM_DOCKED("Bottom (Docked)", "Standard bar anchored at the bottom"),
     TOP_DOCKED("Top (Docked)", "Docked navigation bar at the top of the screen"),
     TOP_FLOATING("Top (Floating)", "Floating pill at the top of the screen"),
@@ -232,6 +236,7 @@ object HomeScreen : Screen() {
         remember(context) {
             HomeNavBarStore.ensureLoaded(context)
             FilteredLibraryStore.ensureLoaded(context)
+            CinematicUiStore.ensureLoaded(context)
         }
         val navConfig by HomeNavBarStore.config.collectAsState()
         val libraries by FilteredLibraryStore.libraries.collectAsState()
@@ -371,7 +376,16 @@ object HomeScreen : Screen() {
                             }
                         }
 
-                        NavBarPlacement.BOTTOM_FLOATING -> {
+                        NavBarPlacement.BOTTOM_FLOATING,
+                        NavBarPlacement.BOTTOM_LEFT_CORNER,
+                        NavBarPlacement.BOTTOM_RIGHT_CORNER,
+                        -> {
+                            val barAlignment = when (navConfig.placement) {
+                                NavBarPlacement.BOTTOM_LEFT_CORNER -> Alignment.BottomStart
+                                NavBarPlacement.BOTTOM_RIGHT_CORNER -> Alignment.BottomEnd
+                                else -> Alignment.BottomCenter
+                            }
+                            val isCorner = navConfig.placement != NavBarPlacement.BOTTOM_FLOATING
                             Box(modifier = Modifier.fillMaxSize()) {
                                 tabContent()
                                 AnimatedVisibility(
@@ -379,13 +393,14 @@ object HomeScreen : Screen() {
                                     enter = slideInVertically { it } + fadeIn(),
                                     exit = slideOutVertically { it } + fadeOut(),
                                     modifier = Modifier
-                                        .align(Alignment.BottomCenter)
+                                        .align(barAlignment)
                                         .navigationBarsPadding()
                                         .padding(horizontal = 12.dp, vertical = 10.dp),
                                 ) {
                                     FloatingNavigationPill(
                                         tabs = tabs,
-                                        showLabels = navConfig.showLabels,
+                                        showLabels = if (isCorner) false else navConfig.showLabels,
+                                        compact = isCorner,
                                         onLongPressBar = { showNavStyleDialog = true },
                                     )
                                 }
@@ -608,21 +623,15 @@ object HomeScreen : Screen() {
                 if (!isTop) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
                 }
-                Row(
+                FiveSlotNavRow(
+                    tabs = tabs,
+                    showLabels = showLabels,
+                    isDarkGlass = false,
+                    onLongPress = onLongPressBar,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 4.dp, vertical = if (showLabels) 6.dp else 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    tabs.fastForEach { tab ->
-                        CustomNavBarItem(
-                            tab = tab,
-                            showLabel = showLabels,
-                            onLongPress = onLongPressBar,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
+                )
                 if (isTop) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
                 }
@@ -696,15 +705,13 @@ object HomeScreen : Screen() {
                             .padding(horizontal = 6.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        tabs.fastForEach { tab ->
-                            CustomNavBarItem(
-                                tab = tab,
-                                showLabel = showLabels,
-                                onLongPress = onOpenStyleDialog,
-                                isDarkGlass = true,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
+                        FiveSlotNavRow(
+                            tabs = tabs,
+                            showLabels = showLabels,
+                            isDarkGlass = true,
+                            onLongPress = onOpenStyleDialog,
+                            modifier = Modifier.weight(1f),
+                        )
                         Box(
                             modifier = Modifier
                                 .size(38.dp)
@@ -806,30 +813,146 @@ object HomeScreen : Screen() {
         tabs: List<eu.kanade.presentation.util.Tab>,
         showLabels: Boolean,
         onLongPressBar: () -> Unit,
+        compact: Boolean = false,
     ) {
         Surface(
             shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surfaceColorAtElevation(6.dp),
+            color = Color(0xEB12151E),
             tonalElevation = 6.dp,
-            shadowElevation = 8.dp,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-            modifier = Modifier.fillMaxWidth(),
+            shadowElevation = 10.dp,
+            border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.24f)),
+            modifier = if (compact) Modifier.width(284.dp) else Modifier.fillMaxWidth(),
         ) {
-            Row(
+            FiveSlotNavRow(
+                tabs = tabs,
+                showLabels = showLabels,
+                isDarkGlass = true,
+                onLongPress = onLongPressBar,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 8.dp, vertical = if (showLabels) 6.dp else 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            )
+        }
+    }
+
+    @OptIn(ExperimentalFoundationApi::class)
+    @Composable
+    private fun FiveSlotNavRow(
+        tabs: List<eu.kanade.presentation.util.Tab>,
+        showLabels: Boolean,
+        isDarkGlass: Boolean,
+        onLongPress: () -> Unit,
+        modifier: Modifier = Modifier,
+    ) {
+        val context = LocalContext.current
+        val tabNavigator = LocalTabNavigator.current
+        val haptic = LocalHapticFeedback.current
+        val cinematicHubEnabled by CinematicUiStore.cinematicHubEnabled.collectAsState()
+
+        val primaryLibTab = tabs.firstOrNull { it is NovelsTab } ?: tabs.firstOrNull { it is LibraryTab } ?: tabs.first()
+        val updatesOrSecondTab = tabs.firstOrNull { it is UpdatesTab } ?: tabs.firstOrNull { it is HistoryTab }
+        val browseTab = tabs.firstOrNull { it is BrowseTab } ?: BrowseTab
+        val moreTab = tabs.firstOrNull { it is MoreTab } ?: MoreTab
+
+        val isOnLibTab = tabNavigator.current::class == primaryLibTab::class
+        val homeCinematicSelected = isOnLibTab && cinematicHubEnabled
+        val libraryGridSelected = isOnLibTab && !cinematicHubEnabled
+
+        Row(
+            modifier = modifier,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // Slot 1: Library (Grid View)
+            CustomNavBarItem(
+                tab = primaryLibTab,
+                showLabel = showLabels,
+                onLongPress = onLongPress,
+                isDarkGlass = isDarkGlass,
+                selectedOverride = libraryGridSelected,
+                onClickOverride = {
+                    CinematicUiStore.setCinematicHubEnabled(context, false)
+                    tabNavigator.current = primaryLibTab
+                },
+                modifier = Modifier.weight(1f),
+            )
+
+            // Slot 2: Updates (long-press opens History)
+            if (updatesOrSecondTab != null) {
+                CustomNavBarItem(
+                    tab = updatesOrSecondTab,
+                    showLabel = showLabels,
+                    onLongPress = { tabNavigator.current = HistoryTab },
+                    isDarkGlass = isDarkGlass,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            // Slot 3 (CENTER): Home (Cinematic Media Hub)
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(18.dp))
+                    .combinedClickable(
+                        onClick = {
+                            CinematicUiStore.setCinematicHubEnabled(context, true)
+                            tabNavigator.current = primaryLibTab
+                        },
+                        onLongClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onLongPress()
+                        },
+                    )
+                    .padding(vertical = 2.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
             ) {
-                tabs.fastForEach { tab ->
-                    CustomNavBarItem(
-                        tab = tab,
-                        showLabel = showLabels,
-                        onLongPress = onLongPressBar,
-                        modifier = Modifier.weight(1f),
+                Surface(
+                    shape = CircleShape,
+                    color = if (homeCinematicSelected) Color(0xFF38BDF8) else Color(0xFF38BDF8).copy(alpha = 0.18f),
+                    border = BorderStroke(
+                        1.dp,
+                        if (homeCinematicSelected) Color.White.copy(alpha = 0.65f) else Color(0xFF38BDF8).copy(alpha = 0.50f),
+                    ),
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.Home,
+                            contentDescription = "Home (Cinematic Mode)",
+                            tint = if (homeCinematicSelected) Color(0xFF06131D) else Color(0xFF38BDF8),
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                }
+                if (showLabels) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "Home",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (homeCinematicSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (homeCinematicSelected) Color(0xFF38BDF8) else if (isDarkGlass) Color.White.copy(alpha = 0.72f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
                     )
                 }
             }
+
+            // Slot 4: Browse
+            CustomNavBarItem(
+                tab = browseTab,
+                showLabel = showLabels,
+                onLongPress = onLongPress,
+                isDarkGlass = isDarkGlass,
+                modifier = Modifier.weight(1f),
+            )
+
+            // Slot 5: More
+            CustomNavBarItem(
+                tab = moreTab,
+                showLabel = showLabels,
+                onLongPress = onLongPress,
+                isDarkGlass = isDarkGlass,
+                modifier = Modifier.weight(1f),
+            )
         }
     }
 
@@ -841,12 +964,14 @@ object HomeScreen : Screen() {
         onLongPress: () -> Unit,
         modifier: Modifier = Modifier,
         isDarkGlass: Boolean = false,
+        selectedOverride: Boolean? = null,
+        onClickOverride: (() -> Unit)? = null,
     ) {
         val tabNavigator = LocalTabNavigator.current
         val navigator = LocalNavigator.currentOrThrow
         val scope = rememberCoroutineScope()
         val haptic = LocalHapticFeedback.current
-        val selected = tabNavigator.current::class == tab::class
+        val selected = selectedOverride ?: (tabNavigator.current::class == tab::class)
         val badge = tabBadge(tab)
 
         val indicatorColor = when {
@@ -872,7 +997,9 @@ object HomeScreen : Screen() {
                 .clip(RoundedCornerShape(16.dp))
                 .combinedClickable(
                     onClick = {
-                        if (!selected) {
+                        if (onClickOverride != null) {
+                            onClickOverride()
+                        } else if (!selected) {
                             tabNavigator.current = tab
                         } else {
                             scope.launch { tab.onReselect(navigator) }

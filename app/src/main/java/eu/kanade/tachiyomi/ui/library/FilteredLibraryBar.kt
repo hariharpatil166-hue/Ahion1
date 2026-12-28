@@ -2,6 +2,12 @@
 
 package eu.kanade.tachiyomi.ui.library
 
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
+import eu.kanade.tachiyomi.ui.theme.LibraryTopBarStyle
+import eu.kanade.tachiyomi.ui.theme.LibraryUiExtrasStore
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -264,51 +270,7 @@ internal fun FilteredLibraryDrawer(
                         }
                     }
 
-                    // 3-Tab Segmented Pill Switcher
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = cardBg,
-                        border = BorderStroke(1.dp, cardBorder),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            val tabs = listOf("Libraries", "Filters", "Effects & UI")
-                            tabs.forEachIndexed { idx, tabTitle ->
-                                val active = selectedTab == idx
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = if (active) accentBlue.copy(alpha = 0.20f) else Color.Transparent,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable { selectedTab = idx },
-                                ) {
-                                    Box(
-                                        modifier = Modifier.padding(vertical = 8.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(
-                                            text = tabTitle,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (active) accentBlue else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(6.dp))
 
                     Column(
                         modifier = Modifier
@@ -318,8 +280,6 @@ internal fun FilteredLibraryDrawer(
                             .padding(bottom = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        when (selectedTab) {
-                            0 -> {
                                 libraries.forEach { lib ->
                                     val isSelected = crossLibraryCategoryId == null && activeLibrary == lib.id
                                     val libEffect = libEffects[lib.id]
@@ -509,172 +469,6 @@ internal fun FilteredLibraryDrawer(
                                         )
                                     }
                                 }
-                            }
-
-                            1 -> {
-                                DrawerSectionCard(
-                                    title = "LIBRARY FILTERS",
-                                    cardBg = cardBg,
-                                    cardBorder = cardBorder,
-                                    accentColor = accentBlue,
-                                ) {
-                                    DrawerActionRow(
-                                        icon = Icons.Outlined.FilterList,
-                                        title = "Category Across All Libraries",
-                                        subtitle = activeCrossCatName ?: "Off (Active library only)",
-                                        tint = if (activeCrossCatName != null) accentBlue else Color(0xFF94A3B8),
-                                        onClick = { showCrossCategoryDialog = true },
-                                    )
-                                    HorizontalDivider(color = cardBorder)
-                                    DrawerActionRow(
-                                        icon = Icons.Outlined.Flag,
-                                        title = "Filter by Status",
-                                        subtitle = statusFilter?.let { statusLabel(it) } ?: "All statuses",
-                                        tint = if (statusFilter != null) accentBlue else Color(0xFF94A3B8),
-                                        onClick = { showStatusFilterDialog = true },
-                                    )
-                                }
-
-                                DrawerSectionCard(
-                                    title = "CUSTOM RANKING ($rankedCount RANKED)",
-                                    cardBg = cardBg,
-                                    cardBorder = cardBorder,
-                                    accentColor = Color(0xFFF59E0B),
-                                ) {
-                                    DrawerSwitchRow(
-                                        title = "Sort by Rank",
-                                        subtitle = "Lower rank number appears higher",
-                                        checked = sortByRank,
-                                        onToggle = onToggleSortByRank,
-                                    )
-                                    HorizontalDivider(color = cardBorder)
-                                    DrawerSwitchRow(
-                                        title = "Ranked Only",
-                                        subtitle = "Hide unranked titles",
-                                        checked = rankedOnly,
-                                        onToggle = onToggleRankedOnly,
-                                    )
-                                }
-                            }
-
-                            else -> {
-                                val currentLibEffect = libEffects[activeLibrary] ?: AmbientEffectType.NONE
-                                val activeCatEffect = activeCategoryId?.let { catEffects[it] }
-
-                                DrawerSectionCard(
-                                    title = "AMBIENT EFFECTS",
-                                    cardBg = cardBg,
-                                    cardBorder = cardBorder,
-                                    accentColor = Color(0xFF38BDF8),
-                                ) {
-                                    DrawerEffectRow(
-                                        title = "$activeLibLabel Effect",
-                                        subtitle = currentLibEffect.label,
-                                        dotColor = currentLibEffect.accentColor,
-                                        onClick = { showLibraryEffectDialog = true },
-                                    )
-                                    HorizontalDivider(color = cardBorder)
-                                    val catSubtitle = if (activeCategoryId != null && activeCatEffect != null) {
-                                        "$activeCatLabel: ${activeCatEffect.label}"
-                                    } else {
-                                        "${catEffects.size} category override(s)"
-                                    }
-                                    val catDot = activeCatEffect?.accentColor ?: Color(0xFF94A3B8)
-                                    DrawerEffectRow(
-                                        title = "Category Effects",
-                                        subtitle = catSubtitle,
-                                        dotColor = catDot,
-                                        onClick = { showCategoryEffectChooser = true },
-                                    )
-                                    HorizontalDivider(color = cardBorder)
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Text(
-                                            text = "Effect Intensity",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.Medium,
-                                        )
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        ) {
-                                            EffectIntensity.entries.forEach { level ->
-                                                val isChosen = effectIntensity == level
-                                                Surface(
-                                                    shape = RoundedCornerShape(10.dp),
-                                                    color = if (isChosen) accentBlue.copy(alpha = 0.20f) else Color.Transparent,
-                                                    border = BorderStroke(
-                                                        1.dp,
-                                                        if (isChosen) accentBlue.copy(alpha = 0.7f) else cardBorder,
-                                                    ),
-                                                    modifier = Modifier
-                                                        .weight(1f)
-                                                        .clip(RoundedCornerShape(10.dp))
-                                                        .clickable {
-                                                            AmbientEffectStore.setIntensity(context, level)
-                                                        },
-                                                ) {
-                                                    Box(
-                                                        modifier = Modifier.padding(vertical = 7.dp),
-                                                        contentAlignment = Alignment.Center,
-                                                    ) {
-                                                        Text(
-                                                            text = level.label,
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            fontWeight = if (isChosen) FontWeight.Bold else FontWeight.Normal,
-                                                            color = if (isChosen) accentBlue else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                DrawerSectionCard(
-                                    title = "EXPERIENCE & NAVIGATION",
-                                    cardBg = cardBg,
-                                    cardBorder = cardBorder,
-                                    accentColor = Color(0xFFA855F7),
-                                ) {
-                                    DrawerSwitchRow(
-                                        title = "Cinematic Media Hub",
-                                        subtitle = "Obsidian spotlight & library swimlanes",
-                                        checked = cinematicHubEnabled,
-                                        onToggle = onToggleCinematicHub,
-                                    )
-                                    HorizontalDivider(color = cardBorder)
-                                    DrawerSwitchRow(
-                                        title = "Genre-Blended Backdrops",
-                                        subtitle = "Ambient genre colors in Details & Reader",
-                                        checked = genreBlendEnabled,
-                                        onToggle = onToggleGenreBlend,
-                                    )
-                                    HorizontalDivider(color = cardBorder)
-                                    DrawerActionRow(
-                                        icon = Icons.Outlined.Edit,
-                                        title = "Navigation Bar Style",
-                                        subtitle = "Scorecard bubble, floating or docked",
-                                        tint = Color(0xFFA855F7),
-                                        onClick = {
-                                            scope.launch { drawerState.close() }
-                                            onOpenNavBarStyle()
-                                        },
-                                    )
-                                }
-
-                                Text(
-                                    text = "Tip: Open any manga or novel and tap the FX chip to assign a unique effect to that single title.",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 4.dp),
-                                )
-                            }
-                        }
                     }
                 }
             }
@@ -1494,36 +1288,105 @@ internal fun FilteredLibraryTopBar(
     onSetLibraries: () -> Unit,
     onAssignRank: (Int?) -> Unit,
     onSetStatus: (Int?) -> Unit = {},
+    onOpenSearch: () -> Unit = {},
+    onOpenFilter: () -> Unit = {},
+    onQuickRefresh: () -> Unit = {},
+    hasActiveFilters: Boolean = false,
     toolbar: @Composable () -> Unit,
 ) {
+    val context = LocalContext.current
+    remember(context) { LibraryUiExtrasStore.ensureLoaded(context) }
+    val topBarStyle by LibraryUiExtrasStore.topBarStyle.collectAsState()
+
     var showRankDialog by remember { mutableStateOf(false) }
     var showStatusDialog by remember { mutableStateOf(false) }
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val topBarGlass = if (isDark) Color(0xD90D1017) else MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
-    val topBarBorder = if (isDark) Color(0xFF38BDF8).copy(alpha = 0.22f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+    val topBarGlass = if (isDark) Color(0xE00D1017) else MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)
+    val topBarBorder = if (isDark) Color(0xFF38BDF8).copy(alpha = 0.24f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+    val accentBlue = if (isDark) Color(0xFF38BDF8) else MaterialTheme.colorScheme.primary
 
     Column(modifier = Modifier.fillMaxWidth()) {
-        Surface(
-            shape = RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp),
-            color = topBarGlass,
-            border = BorderStroke(1.dp, topBarBorder),
-            shadowElevation = 6.dp,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Box(modifier = Modifier.fillMaxWidth()) {
-                toolbar()
-                if (!selectionMode && !isSearching) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .width(160.dp)
-                            .height(64.dp)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = onOpenDrawer,
-                            ),
-                    )
+        if (!selectionMode && !isSearching && (topBarStyle == LibraryTopBarStyle.CORNER_RIGHT || topBarStyle == LibraryTopBarStyle.CORNER_LEFT)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                contentAlignment = if (topBarStyle == LibraryTopBarStyle.CORNER_LEFT) Alignment.CenterStart else Alignment.CenterEnd,
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = topBarGlass,
+                    border = BorderStroke(1.dp, topBarBorder),
+                    shadowElevation = 8.dp,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        IconButton(onClick = onOpenDrawer) {
+                            Icon(
+                                imageVector = Icons.Outlined.Menu,
+                                contentDescription = "Libraries",
+                                tint = accentBlue,
+                            )
+                        }
+                        IconButton(onClick = onOpenSearch) {
+                            Icon(
+                                imageVector = Icons.Outlined.Search,
+                                contentDescription = "Search",
+                                tint = if (isDark) Color.White else MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        IconButton(onClick = onOpenFilter) {
+                            Icon(
+                                imageVector = Icons.Outlined.FilterList,
+                                contentDescription = "Filter",
+                                tint = if (hasActiveFilters) accentBlue else if (isDark) Color.White else MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        IconButton(onClick = onQuickRefresh) {
+                            Icon(
+                                imageVector = Icons.Outlined.Refresh,
+                                contentDescription = "Reload Library",
+                                tint = if (isDark) Color.White else MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            val isFloating = topBarStyle == LibraryTopBarStyle.FLOATING || topBarStyle == LibraryTopBarStyle.FLOATING_CARD
+            val barShape = when (topBarStyle) {
+                LibraryTopBarStyle.FLOATING -> RoundedCornerShape(24.dp)
+                LibraryTopBarStyle.FLOATING_CARD -> RoundedCornerShape(18.dp)
+                else -> RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp)
+            }
+            Surface(
+                shape = barShape,
+                color = if (topBarStyle == LibraryTopBarStyle.FLOATING_CARD && isDark) Color(0xF0141823) else topBarGlass,
+                border = BorderStroke(1.dp, topBarBorder),
+                shadowElevation = if (isFloating) 10.dp else 6.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(if (isFloating) Modifier.padding(horizontal = 12.dp, vertical = 4.dp) else Modifier),
+            ) {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    toolbar()
+                    if (!selectionMode && !isSearching) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .width(160.dp)
+                                .height(64.dp)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = onOpenDrawer,
+                                ),
+                        )
+                    }
                 }
             }
         }

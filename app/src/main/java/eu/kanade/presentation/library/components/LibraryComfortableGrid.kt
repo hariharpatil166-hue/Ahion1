@@ -1,5 +1,10 @@
 package eu.kanade.presentation.library.components
 
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
+import eu.kanade.tachiyomi.ui.theme.AmbientEffectStore
+import eu.kanade.tachiyomi.ui.theme.AmbientEffectType
+import eu.kanade.tachiyomi.ui.theme.LibraryUiExtrasStore
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -26,7 +31,17 @@ internal fun LibraryComfortableGrid(
     isLoadingMore: Boolean = false,
     onRetryLoadMore: (() -> Unit)? = null,
 ) {
+    val context = LocalContext.current
+    remember(context) {
+        AmbientEffectStore.ensureLoaded(context)
+        LibraryUiExtrasStore.ensureLoaded(context)
+    }
     val entryRanks by FilteredLibraryStore.entryRanks.collectAsState()
+    val libEffects by AmbientEffectStore.libraryEffects.collectAsState()
+    val catEffects by AmbientEffectStore.categoryEffects.collectAsState()
+    val mangaEffects by AmbientEffectStore.mangaEffects.collectAsState()
+    val activeLibraryId by AmbientEffectStore.currentActiveLibraryId.collectAsState()
+    val coverBorderEffectsEnabled by LibraryUiExtrasStore.coverBorderEffectsEnabled.collectAsState()
     LazyLibraryGrid(
         modifier = Modifier.fillMaxSize(),
         columns = columns,
@@ -41,8 +56,21 @@ internal fun LibraryComfortableGrid(
         ) { index ->
             val libraryItem = items[index]
             val manga = libraryItem.libraryManga.manga
+            val coverBorderEffect = if (coverBorderEffectsEnabled) {
+                AmbientEffectStore.resolveEffect(
+                    libraryId = activeLibraryId,
+                    categoryIds = libraryItem.libraryManga.categories,
+                    mangaId = manga.id,
+                    libMap = libEffects,
+                    catMap = catEffects,
+                    mangaMap = mangaEffects,
+                )
+            } else {
+                AmbientEffectType.NONE
+            }
             MangaComfortableGridItem(
                 isSelected = manga.id in selection,
+                coverBorderEffect = coverBorderEffect,
                 title = manga.title,
                 coverData = MangaCover(
                     mangaId = manga.id,

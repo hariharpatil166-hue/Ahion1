@@ -1,5 +1,7 @@
 package eu.kanade.presentation.library.components
 
+import eu.kanade.tachiyomi.ui.theme.AmbientEffectType
+import eu.kanade.tachiyomi.ui.theme.MangaCoverEffectBorder
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
@@ -81,6 +83,7 @@ fun MangaCompactGridItem(
     coverAlpha: Float = 1f,
     coverBadgeStart: @Composable (RowScope.() -> Unit)? = null,
     coverBadgeEnd: @Composable (RowScope.() -> Unit)? = null,
+    coverBorderEffect: AmbientEffectType = AmbientEffectType.NONE,
 ) {
     GridItemSelectable(
         isSelected = isSelected,
@@ -98,6 +101,7 @@ fun MangaCompactGridItem(
             },
             badgesStart = coverBadgeStart,
             badgesEnd = coverBadgeEnd,
+            coverBorderEffect = coverBorderEffect,
             content = {
                 if (title != null) {
                     CoverTextOverlay(
@@ -190,6 +194,7 @@ fun MangaComfortableGridItem(
     coverBadgeStart: (@Composable RowScope.() -> Unit)? = null,
     coverBadgeEnd: (@Composable RowScope.() -> Unit)? = null,
     onClickContinueReading: (() -> Unit)? = null,
+    coverBorderEffect: AmbientEffectType = AmbientEffectType.NONE,
 ) {
     GridItemSelectable(
         isSelected = isSelected,
@@ -208,6 +213,7 @@ fun MangaComfortableGridItem(
                 },
                 badgesStart = coverBadgeStart,
                 badgesEnd = coverBadgeEnd,
+                coverBorderEffect = coverBorderEffect,
                 content = {
                     if (onClickContinueReading != null) {
                         ContinueReadingButton(
@@ -241,6 +247,7 @@ private fun MangaGridCover(
     cover: @Composable BoxScope.() -> Unit = {},
     badgesStart: (@Composable RowScope.() -> Unit)? = null,
     badgesEnd: (@Composable RowScope.() -> Unit)? = null,
+    coverBorderEffect: AmbientEffectType = AmbientEffectType.NONE,
     content: @Composable (BoxScope.() -> Unit)? = null,
 ) {
     Box(
@@ -250,6 +257,13 @@ private fun MangaGridCover(
     ) {
         cover()
         content?.invoke(this)
+        if (coverBorderEffect != AmbientEffectType.NONE) {
+            MangaCoverEffectBorder(
+                effect = coverBorderEffect,
+                cornerRadius = 6.dp,
+                modifier = Modifier.matchParentSize(),
+            )
+        }
         if (badgesStart != null) {
             BadgeGroup(
                 modifier = Modifier

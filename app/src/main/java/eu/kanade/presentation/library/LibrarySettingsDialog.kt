@@ -2,6 +2,12 @@
 
 package eu.kanade.presentation.library
 
+import androidx.compose.foundation.clickable
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.RadioButton
+import eu.kanade.tachiyomi.source.model.SManga
+import eu.kanade.tachiyomi.ui.library.statusLabel
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -94,6 +100,15 @@ fun LibrarySettingsDialog(
     onDismissRequest: () -> Unit,
     viewModel: LibrarySettingsViewModel,
     category: Category?,
+    allCategories: List<Category> = emptyList(),
+    crossLibraryCategoryId: Long? = null,
+    statusFilter: Int? = null,
+    sortByRank: Boolean = false,
+    rankedOnly: Boolean = false,
+    onSelectCrossLibraryCategory: ((Long?) -> Unit)? = null,
+    onSelectStatusFilter: ((Int?) -> Unit)? = null,
+    onToggleSortByRank: (() -> Unit)? = null,
+    onToggleRankedOnly: (() -> Unit)? = null,
 ) {
     TabbedDialog(
         onDismissRequest = onDismissRequest,
@@ -146,6 +161,15 @@ fun LibrarySettingsDialog(
                     when (page) {
                         0 -> FilterPage(
                             viewModel = viewModel,
+                            allCategories = allCategories,
+                            crossLibraryCategoryId = crossLibraryCategoryId,
+                            statusFilter = statusFilter,
+                            sortByRank = sortByRank,
+                            rankedOnly = rankedOnly,
+                            onSelectCrossLibraryCategory = onSelectCrossLibraryCategory,
+                            onSelectStatusFilter = onSelectStatusFilter,
+                            onToggleSortByRank = onToggleSortByRank,
+                            onToggleRankedOnly = onToggleRankedOnly,
                         )
                         1 -> SortPage(
                             category = category,
@@ -170,6 +194,15 @@ fun LibrarySettingsDialog(
 @Composable
 private fun ColumnScope.FilterPage(
     viewModel: LibrarySettingsViewModel,
+    allCategories: List<Category> = emptyList(),
+    crossLibraryCategoryId: Long? = null,
+    statusFilter: Int? = null,
+    sortByRank: Boolean = false,
+    rankedOnly: Boolean = false,
+    onSelectCrossLibraryCategory: ((Long?) -> Unit)? = null,
+    onSelectStatusFilter: ((Int?) -> Unit)? = null,
+    onToggleSortByRank: (() -> Unit)? = null,
+    onToggleRankedOnly: (() -> Unit)? = null,
 ) {
     val filterDownloaded by viewModel.libraryPreferences.filterDownloaded.collectAsState()
     val downloadedOnly by viewModel.preferences.downloadedOnly.collectAsState()
@@ -305,6 +338,168 @@ private fun ColumnScope.FilterPage(
         label = "Use regex search",
         pref = viewModel.libraryPreferences.useRegexSearch,
     )
+
+    if (onSelectCrossLibraryCategory != null || onSelectStatusFilter != null || onToggleSortByRank != null || onToggleRankedOnly != null) {
+        var showCrossCatDialog by remember { mutableStateOf(false) }
+        var showStatusDialog by remember { mutableStateOf(false) }
+        val activeCrossCatName = crossLibraryCategoryId?.let { id ->
+            allCategories.firstOrNull { it.id == id }?.let { if (it.isSystemCategory) "Default" else it.name }
+        }
+
+        HorizontalDivider(
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+
+        if (onSelectCrossLibraryCategory != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showCrossCatDialog = true }
+                    .padding(horizontal = TabbedDialogPaddings.Horizontal, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Category Across All Libraries",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        text = activeCrossCatName ?: "Off (Active library only)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (activeCrossCatName != null) Color(0xFF38BDF8) else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
+        if (onSelectStatusFilter != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showStatusDialog = true }
+                    .padding(horizontal = TabbedDialogPaddings.Horizontal, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Filter by Status",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        text = statusFilter?.let { statusLabel(it) } ?: "All Statuses",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (statusFilter != null) Color(0xFF38BDF8) else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
+        if (onToggleSortByRank != null) {
+            TriStateItem(
+                label = "Sort by Rank",
+                state = if (sortByRank) TriState.ENABLED_IS else TriState.DISABLED,
+                onClick = { onToggleSortByRank() },
+            )
+        }
+
+        if (onToggleRankedOnly != null) {
+            TriStateItem(
+                label = "Ranked Only",
+                state = if (rankedOnly) TriState.ENABLED_IS else TriState.DISABLED,
+                onClick = { onToggleRankedOnly() },
+            )
+        }
+
+        if (showCrossCatDialog && onSelectCrossLibraryCategory != null) {
+            AlertDialog(
+                onDismissRequest = { showCrossCatDialog = false },
+                title = { Text("Category Across All Libraries") },
+                text = {
+                    Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onSelectCrossLibraryCategory(null)
+                                    showCrossCatDialog = false
+                                }
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = crossLibraryCategoryId == null, onClick = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Off (Active library only)")
+                        }
+                        allCategories.forEach { cat ->
+                            val label = if (cat.isSystemCategory) "Default" else cat.name
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        onSelectCrossLibraryCategory(cat.id)
+                                        showCrossCatDialog = false
+                                    }
+                                    .padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                RadioButton(selected = crossLibraryCategoryId == cat.id, onClick = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text(label)
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showCrossCatDialog = false }) { Text("Close") }
+                },
+            )
+        }
+
+        if (showStatusDialog && onSelectStatusFilter != null) {
+            val statusOptions = listOf(
+                null to "All Statuses",
+                SManga.ONGOING to "Ongoing",
+                SManga.COMPLETED to "Completed",
+                SManga.ON_HIATUS to "On Hiatus",
+                SManga.CANCELLED to "Cancelled",
+                SManga.PUBLISHING_FINISHED to "Publishing Finished",
+                SManga.LICENSED to "Licensed",
+                SManga.UNKNOWN to "Unknown",
+            )
+            AlertDialog(
+                onDismissRequest = { showStatusDialog = false },
+                title = { Text("Filter by Status") },
+                text = {
+                    Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                        statusOptions.forEach { (code, label) ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        onSelectStatusFilter(code)
+                                        showStatusDialog = false
+                                    }
+                                    .padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                RadioButton(selected = statusFilter == code, onClick = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text(label)
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showStatusDialog = false }) { Text("Close") }
+                },
+            )
+        }
+    }
 }
 
 @Composable
