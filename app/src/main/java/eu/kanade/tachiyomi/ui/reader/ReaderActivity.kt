@@ -295,7 +295,12 @@ class ReaderActivity : BaseActivity() {
     R.id.reader_combined_overlay,
 )
 readerOverlay.onNavigateBack = { finish() }
-readerOverlay.onPageSeek = { page -> viewModel.onPageSelected(page - 1) }
+readerOverlay.onPageSeek = { page ->
+    val pages = viewModel.state.value.currentChapter?.pages ?: return@onPageSeek
+    val index = (page - 1).coerceIn(0, pages.lastIndex)
+    pages.getOrNull(index)?.let { viewModel.onPageSelected(it) }
+}
+
 readerOverlay.onPrevChapter = { loadPreviousChapter() }
 readerOverlay.onNextChapter = { loadNextChapter() }
 
