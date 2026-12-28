@@ -50,22 +50,57 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
 
       - name: Auto-increment app version and resolve release tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           GRADLE_FILE="app/build.gradle.kts"
           [ -f "$GRADLE_FILE" ] || GRADLE_FILE="app/build.gradle"
 
           NEW_CODE=$((10000 + ${{ github.run_number }}))
 
+          RELEASES_RAW=$(gh api --paginate "repos/${{ github.repository }}/releases" \
+            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name')
+
+          LATEST_TAG=$(printf '%s\n' "$RELEASES_RAW" \
+            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
+            | sort -V \
+            | tail -n 1 || true)
+
+          NEXT_NAME="1.1.0"
+          if [ -n "$LATEST_TAG" ]; then
+            VER="${LATEST_TAG#v}"
+            IFS='.' read -r MAJOR MINOR PATCH <<< "$VER"
+            MAJOR=$((10#$MAJOR))
+            MINOR=$((10#$MINOR))
+            PATCH=$((10#$PATCH))
+
+            # Start at 1.1.0 if previous releases were on the old 1.0.x scheme
+            if [ "$MAJOR" -gt 1 ] || { [ "$MAJOR" -eq 1 ] && [ "$MINOR" -ge 1 ]; }; then
+              NEXT_PATCH=$((PATCH + 5))
+              NEXT_MINOR=$MINOR
+              NEXT_MAJOR=$MAJOR
+              if [ "$NEXT_PATCH" -ge 10 ]; then
+                NEXT_MINOR=$((NEXT_MINOR + NEXT_PATCH / 10))
+                NEXT_PATCH=$((NEXT_PATCH % 10))
+              fi
+              if [ "$NEXT_MINOR" -ge 10 ]; then
+                NEXT_MAJOR=$((NEXT_MAJOR + NEXT_MINOR / 10))
+                NEXT_MINOR=$((NEXT_MINOR % 10))
+              fi
+              NEXT_NAME="${NEXT_MAJOR}.${NEXT_MINOR}.${NEXT_PATCH}"
+            fi
+          fi
+
           if [ "${{ github.ref_type }}" = "tag" ]; then
             RELEASE_TAG="${{ github.ref_name }}"
             NEW_NAME="${RELEASE_TAG#v}"
             IS_PRERELEASE="false"
           elif [ "$BUILD_TYPE" = "debug" ]; then
-            NEW_NAME="1.0.${{ github.run_number }}-debug"
+            NEW_NAME="${NEXT_NAME}-debug.${{ github.run_number }}"
             RELEASE_TAG="v${NEW_NAME}"
             IS_PRERELEASE="true"
           else
-            NEW_NAME="1.0.${{ github.run_number }}"
+            NEW_NAME="$NEXT_NAME"
             RELEASE_TAG="v${NEW_NAME}"
             IS_PRERELEASE="false"
           fi
@@ -80,6 +115,7 @@ jobs:
             echo "IS_PRERELEASE=$IS_PRERELEASE"
           } >> "$GITHUB_ENV"
 
+          echo "Latest published tag: ${LATEST_TAG:-none}"
           echo "Updated $GRADLE_FILE -> versionCode=$NEW_CODE, versionName=$NEW_NAME, tag=$RELEASE_TAG (prerelease=$IS_PRERELEASE)"
 
       - name: Build APK
