@@ -47,37 +47,33 @@ jobs:
           fi
 
       - name: Prepare and sign APK(s)
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          ALIAS: ${{ secrets.ALIAS }}
+          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           mkdir -p out-apks
           APKSIGNER=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)
-          KEYSTORE="$RUNNER_TEMP/scorpion-selfsigned.keystore"
+          if [ -z "$APKSIGNER" ]; then
+            echo "apksigner not found!"
+            exit 1
+          fi
+
+          KEYSTORE="$RUNNER_TEMP/release.jks"
+          echo "$SIGNING_KEY" | base64 -d > "$KEYSTORE"
 
           while IFS= read -r apk; do
             base=$(basename "$apk")
-            if [ -n "$APKSIGNER" ] && ! "$APKSIGNER" verify "$apk" >/dev/null 2>&1; then
-              if [ ! -f "$KEYSTORE" ]; then
-                keytool -genkeypair -v \
-                  -keystore "$KEYSTORE" \
-                  -storepass android \
-                  -keypass android \
-                  -alias tsundoku \
-                  -keyalg RSA \
-                  -keysize 2048 \
-                  -validity 10000 \
-                  -dname "CN=Tsundoku, OU=Custom, O=Tsundoku, L=Unknown, S=Unknown, C=US"
-              fi
-              signed_name="${base/-unsigned/}"
-              signed_name="${signed_name%.apk}-signed.apk"
-              "$APKSIGNER" sign \
-                --ks "$KEYSTORE" \
-                --ks-pass pass:android \
-                --key-pass pass:android \
-                --ks-key-alias tsundoku \
-                --out "out-apks/$signed_name" \
-                "$apk"
-            else
-              cp "$apk" "out-apks/$base"
-            fi
+            signed_name="${base/-unsigned/}"
+            signed_name="${signed_name%.apk}-signed.apk"
+            "$APKSIGNER" sign \
+              --ks "$KEYSTORE" \
+              --ks-pass "env:KEY_STORE_PASSWORD" \
+              --key-pass "env:KEY_PASSWORD" \
+              --ks-key-alias "$ALIAS" \
+              --out "out-apks/$signed_name" \
+              "$apk"
           done < <(find app/build/outputs/apk -name "*.apk" -type f)
 
           ls -lh out-apks
