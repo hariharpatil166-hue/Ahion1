@@ -291,6 +291,14 @@ class ReaderActivity : BaseActivity() {
 
         binding = ReaderActivityBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        val readerOverlay = findViewById<eu.kanade.tachiyomi.ui.reader.ReaderCombinedOverlayView>(
+    R.id.reader_combined_overlay,
+)
+readerOverlay.onNavigateBack = { finish() }
+readerOverlay.onPageSeek = { page -> viewModel.onPageSelected(page - 1) }
+readerOverlay.onPrevChapter = { loadPreviousChapter() }
+readerOverlay.onNextChapter = { loadNextChapter() }
+
         binding.setComposeOverlay()
 
         ContextCompat.registerReceiver(
