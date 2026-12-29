@@ -118,7 +118,7 @@ interface AppGraph : ViewModelGraph, TsundokuGraph {
     val javaScriptEngine: JavaScriptEngine
 
     val getFavorites: GetFavorites
-    val networkToLocalManga: NetworkToLocalManga
+    override val networkToLocalManga: NetworkToLocalManga
     val getCategories: GetCategories
     val resetViewerFlags: ResetViewerFlags
     val resetCategoryFlags: ResetCategoryFlags

@@ -1163,16 +1163,11 @@ fun MangaScreenLargeImpl(
                     }
 
                     if (onRecommendedMangaClicked != null) {
-                        item(
-                            key = MangaScreenItem.RECOMMENDATIONS,
-                            contentType = MangaScreenItem.RECOMMENDATIONS,
-                        ) {
-                            MangaSimilarRecommendationsSection(
-                                manga = state.manga,
-                                onClickManga = onRecommendedMangaClicked,
-                                onDiscoverGenre = onTagSearch,
-                            )
-                        }
+                        MangaSimilarRecommendationsSection(
+                            manga = state.manga,
+                            onClickManga = onRecommendedMangaClicked,
+                            onDiscoverGenre = onTagSearch,
+                        )
                     }
                 },
                 endContent = {
