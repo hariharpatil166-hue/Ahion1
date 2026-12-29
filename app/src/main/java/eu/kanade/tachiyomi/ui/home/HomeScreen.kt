@@ -102,6 +102,7 @@ import cafe.adriel.voyager.navigator.tab.TabNavigator
 import eu.kanade.presentation.util.Screen
 import eu.kanade.presentation.util.isTabletUi
 import eu.kanade.tachiyomi.ui.browse.BrowseTab
+import eu.kanade.tachiyomi.ui.discover.DiscoverTab
 import eu.kanade.tachiyomi.ui.download.DownloadQueueScreen
 import eu.kanade.tachiyomi.ui.history.HistoryTab
 import eu.kanade.tachiyomi.ui.library.FilteredLibraryStore
@@ -209,6 +210,7 @@ object HomeScreen : Screen() {
     private val TABS = listOf(
         NovelsTab,
         LibraryTab,
+        DiscoverTab,
         UpdatesTab,
         HistoryTab,
         BrowseTab,
@@ -217,6 +219,7 @@ object HomeScreen : Screen() {
 
     private val JOINED_TABS = listOf(
         NovelsTab,
+        DiscoverTab,
         UpdatesTab,
         HistoryTab,
         BrowseTab,

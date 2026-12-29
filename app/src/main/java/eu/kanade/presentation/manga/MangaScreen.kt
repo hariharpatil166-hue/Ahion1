@@ -75,6 +75,7 @@ import eu.kanade.presentation.components.relativeDateText
 import eu.kanade.presentation.manga.components.ChapterDownloadAction
 import eu.kanade.presentation.manga.components.ChapterHeader
 import eu.kanade.presentation.manga.components.ExpandableMangaDescription
+import eu.kanade.presentation.manga.components.MangaSimilarRecommendationsSection
 import eu.kanade.presentation.manga.components.MangaActionRow
 import eu.kanade.presentation.manga.components.MangaBottomActionMenu
 import eu.kanade.presentation.manga.components.MangaChapterListItem
@@ -188,6 +189,7 @@ fun MangaScreen(
     onChapterSelected: (ChapterList.Item, Boolean, Boolean) -> Unit,
     onAllChapterSelected: (Boolean) -> Unit,
     onInvertSelection: () -> Unit,
+    onRecommendedMangaClicked: ((Long) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val onCopyTagToClipboard: (tag: String) -> Unit = {
@@ -249,6 +251,7 @@ fun MangaScreen(
             onChapterSelected = onChapterSelected,
             onAllChapterSelected = onAllChapterSelected,
             onInvertSelection = onInvertSelection,
+            onRecommendedMangaClicked = onRecommendedMangaClicked,
         )
     } else {
         MangaScreenLargeImpl(
@@ -303,6 +306,7 @@ fun MangaScreen(
             onChapterSelected = onChapterSelected,
             onAllChapterSelected = onAllChapterSelected,
             onInvertSelection = onInvertSelection,
+            onRecommendedMangaClicked = onRecommendedMangaClicked,
         )
     }
 }
@@ -373,6 +377,7 @@ private fun MangaScreenSmallImpl(
     onChapterSelected: (ChapterList.Item, Boolean, Boolean) -> Unit,
     onAllChapterSelected: (Boolean) -> Unit,
     onInvertSelection: () -> Unit,
+    onRecommendedMangaClicked: ((Long) -> Unit)? = null,
 ) {
     val (chapters, listItem, isAnySelected) = remember(state) {
         Triple(
@@ -725,6 +730,19 @@ private fun MangaScreenSmallImpl(
                         )
                     }
 
+                    if (onRecommendedMangaClicked != null) {
+                        item(
+                            key = MangaScreenItem.RECOMMENDATIONS,
+                            contentType = MangaScreenItem.RECOMMENDATIONS,
+                        ) {
+                            MangaSimilarRecommendationsSection(
+                                manga = state.manga,
+                                onClickManga = onRecommendedMangaClicked,
+                                onDiscoverGenre = onTagSearch,
+                            )
+                        }
+                    }
+
                     item(
                         key = MangaScreenItem.CHAPTER_HEADER,
                         contentType = MangaScreenItem.CHAPTER_HEADER,
@@ -829,6 +847,7 @@ fun MangaScreenLargeImpl(
     onChapterSelected: (ChapterList.Item, Boolean, Boolean) -> Unit,
     onAllChapterSelected: (Boolean) -> Unit,
     onInvertSelection: () -> Unit,
+    onRecommendedMangaClicked: ((Long) -> Unit)? = null,
 ) {
     val layoutDirection = LocalLayoutDirection.current
     val density = LocalDensity.current
@@ -1141,6 +1160,19 @@ fun MangaScreenLargeImpl(
                             onCopyTagToClipboard = onCopyTagToClipboard,
                             onEditNotes = onEditNotesClicked,
                         )
+                    }
+
+                    if (onRecommendedMangaClicked != null) {
+                        item(
+                            key = MangaScreenItem.RECOMMENDATIONS,
+                            contentType = MangaScreenItem.RECOMMENDATIONS,
+                        ) {
+                            MangaSimilarRecommendationsSection(
+                                manga = state.manga,
+                                onClickManga = onRecommendedMangaClicked,
+                                onDiscoverGenre = onTagSearch,
+                            )
+                        }
                     }
                 },
                 endContent = {

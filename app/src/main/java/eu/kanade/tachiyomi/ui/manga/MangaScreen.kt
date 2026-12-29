@@ -232,6 +232,7 @@ class MangaScreen(
             onChapterSelected = viewModel::toggleSelection,
             onAllChapterSelected = viewModel::toggleAllSelection,
             onInvertSelection = viewModel::invertSelection,
+            onRecommendedMangaClicked = { mangaId -> navigator.push(MangaScreen(mangaId)) },
         )
 
         var showScanlatorsDialog by remember { mutableStateOf(false) }

@@ -1,0 +1,340 @@
+package eu.kanade.tachiyomi.ui.discover
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import cafe.adriel.voyager.navigator.LocalNavigator
+import cafe.adriel.voyager.navigator.currentOrThrow
+import cafe.adriel.voyager.navigator.tab.TabOptions
+import coil3.compose.AsyncImage
+import eu.kanade.presentation.components.AppBar
+import eu.kanade.presentation.util.Tab
+import eu.kanade.tachiyomi.source.isNovelSource
+import eu.kanade.tachiyomi.source.model.SManga
+import eu.kanade.tachiyomi.source.online.HttpSource
+import eu.kanade.tachiyomi.ui.manga.MangaScreen
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import mihon.app.di.appGraph
+import mihon.domain.manga.model.toDomainManga
+import tachiyomi.presentation.core.components.material.Scaffold
+
+private data class SourcePopularSection(
+    val source: HttpSource,
+    val mangas: List<SManga>,
+)
+
+data object DiscoverTab : Tab {
+
+    override val options: TabOptions
+        @Composable
+        get() {
+            val icon = rememberVectorPainter(Icons.Filled.Explore)
+            return TabOptions(
+                index = 6u,
+                title = "Discover",
+                icon = icon,
+            )
+        }
+
+    @Composable
+    override fun Content() {
+        val context = LocalContext.current
+        val navigator = LocalNavigator.currentOrThrow
+        val scope = rememberCoroutineScope()
+
+        var refreshKey by remember { mutableIntStateOf(0) }
+        var isLoading by remember { mutableStateOf(true) }
+        var sections by remember { mutableStateOf<List<SourcePopularSection>>(emptyList()) }
+
+        LaunchedEffect(refreshKey) {
+            isLoading = true
+            sections = withContext(Dispatchers.IO) {
+                val graph = context.appGraph
+                val disabledIds = graph.sourcePreferences.disabledSources.get()
+                val enabledLangs = graph.sourcePreferences.enabledLanguages.get()
+
+                val onlineSources = runCatching { graph.sourceManager.getOnlineSources() }
+                    .getOrDefault(emptyList())
+                    .filter { src ->
+                        src.id.toString() !in disabledIds &&
+                            (enabledLangs.isEmpty() || src.lang in enabledLangs || src.lang == "all")
+                    }
+                    .take(10)
+
+                val semaphore = Semaphore(3)
+                coroutineScope {
+                    onlineSources.map { source ->
+                        async {
+                            semaphore.withPermit {
+                                val mangas = runCatching {
+                                    source.getPopularManga(1).mangas.take(15)
+                                }.getOrDefault(emptyList())
+                                if (mangas.isNotEmpty()) {
+                                    SourcePopularSection(source = source, mangas = mangas)
+                                } else {
+                                    null
+                                }
+                            }
+                        }
+                    }.awaitAll().filterNotNull()
+                }
+            }
+            isLoading = false
+        }
+
+        val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+        val accent = if (isDark) Color(0xFF38BDF8) else MaterialTheme.colorScheme.primary
+        val cardBg = if (isDark) Color(0xFF141823).copy(alpha = 0.85f) else MaterialTheme.colorScheme.surfaceContainerLow
+        val cardBorder = if (isDark) Color.White.copy(alpha = 0.09f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+
+        Scaffold(
+            topBar = {
+                AppBar(
+                    title = "Discover",
+                    subtitle = "Popular from your sources",
+                    actions = {
+                        IconButton(onClick = { refreshKey++ }) {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = "Refresh",
+                            )
+                        }
+                    },
+                )
+            },
+        ) { contentPadding ->
+            when {
+                isLoading && sections.isEmpty() -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(contentPadding),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            CircularProgressIndicator(color = accent)
+                            Text(
+                                text = "Loading popular manga from your sources...",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                sections.isEmpty() -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(contentPadding)
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "No online sources returned popular manga. Check your installed extensions or internet connection, then tap Refresh.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                else -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            top = contentPadding.calculateTopPadding() + 8.dp,
+                            bottom = contentPadding.calculateBottomPadding() + 96.dp,
+                            start = 12.dp,
+                            end = 12.dp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        items(
+                            items = sections,
+                            key = { "discover_src_${it.source.id}" },
+                        ) { section ->
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(16.dp),
+                                color = cardBg,
+                                border = BorderStroke(1.dp, cardBorder),
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 12.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text(
+                                            text = section.source.name,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(50),
+                                            color = accent.copy(alpha = 0.16f),
+                                            border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+                                        ) {
+                                            Text(
+                                                text = section.source.lang.uppercase(),
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = accent,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                            )
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.height(10.dp))
+
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 12.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        items(
+                                            items = section.mangas,
+                                            key = { "${section.source.id}_${it.url}" },
+                                        ) { sManga ->
+                                            DiscoverOnlineMangaCard(
+                                                sManga = sManga,
+                                                onClick = {
+                                                    scope.launch {
+                                                        val saved = withContext(Dispatchers.IO) {
+                                                            runCatching {
+                                                                val domain = sManga.toDomainManga(
+                                                                    sourceId = section.source.id,
+                                                                    isNovel = section.source.isNovelSource(),
+                                                                )
+                                                                context.appGraph.networkToLocalManga(domain)
+                                                            }.getOrNull()
+                                                        }
+                                                        if (saved != null) {
+                                                            navigator.push(MangaScreen(saved.id, fromSource = true))
+                                                        }
+                                                    }
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiscoverOnlineMangaCard(
+    sManga: SManga,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .width(102.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(2f / 3f)
+                .clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant),
+        ) {
+            AsyncImage(
+                model = sManga.thumbnail_url,
+                contentDescription = sManga.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(28.dp)
+                    .align(Alignment.BottomCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f)),
+                        ),
+                    ),
+            )
+        }
+        Spacer(modifier = Modifier.height(5.dp))
+        Text(
+            text = sManga.title,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            lineHeight = 14.sp,
+        )
+    }
+}

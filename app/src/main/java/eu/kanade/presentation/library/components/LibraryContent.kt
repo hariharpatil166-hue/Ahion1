@@ -33,6 +33,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
 import eu.kanade.core.preference.PreferenceMutableState
+import eu.kanade.presentation.manga.components.HomeRecommendationsSection
 import eu.kanade.tachiyomi.ui.library.LibraryItem
 import eu.kanade.tachiyomi.ui.theme.CategoryBackgroundStore
 import eu.kanade.tachiyomi.ui.theme.CategoryBarCountMode
@@ -310,6 +311,13 @@ fun LibraryContent(
                     HorizontalDivider(
                         color = spec.tabBorder.copy(alpha = 0.55f),
                         thickness = 1.dp,
+                    )
+                }
+
+                if (searchQuery.isNullOrEmpty() && selection.isEmpty() && activeCategoryManga.size >= 2) {
+                    HomeRecommendationsSection(
+                        libraryManga = activeCategoryManga,
+                        onClickManga = onClickManga,
                     )
                 }
 
