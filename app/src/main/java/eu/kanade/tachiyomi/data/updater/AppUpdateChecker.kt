@@ -26,7 +26,8 @@ class AppUpdateChecker(
             getApplicationRelease.await(
                 GetApplicationRelease.Arguments(
                     isFoss = isFossBuildType,
-                    isPreview = isPreviewBuildType,
+                    // Always false because releases use semantic tags like "v1.6.0" (not "r1234")
+                    isPreview = false,
                     commitCount = BuildConfig.COMMIT_COUNT.toIntOrNull() ?: 0,
                     versionName = BuildConfig.VERSION_NAME,
                     repository = GITHUB_REPO,
@@ -113,7 +114,6 @@ class AppUpdateChecker(
     }
 }
 
-// Update this to your exact GitHub "username/repo" if different
 val GITHUB_REPO: String by lazy {
     if (isNightlyBuildType) {
         "hariharpatil166-hue/SCORPION-MANGA-"
@@ -125,11 +125,7 @@ val GITHUB_REPO: String by lazy {
 }
 
 val RELEASE_TAG: String by lazy {
-    if (isPreviewBuildType) {
-        "r${BuildConfig.COMMIT_COUNT}"
-    } else {
-        "v${BuildConfig.VERSION_NAME}"
-    }
+    "v${BuildConfig.VERSION_NAME}"
 }
 
 val RELEASE_URL = "https://github.com/$GITHUB_REPO/releases/tag/$RELEASE_TAG"
