@@ -1,11 +1,6 @@
 name: Build & Release Scorpion APK
 
 on:
-  push:
-    branches:
-      - main
-    tags:
-      - 'v*'
   workflow_dispatch:
     inputs:
       build_type:
@@ -16,6 +11,7 @@ on:
         options:
           - nightly
           - debug
+          
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
