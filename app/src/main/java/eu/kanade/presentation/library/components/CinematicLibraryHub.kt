@@ -79,6 +79,7 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import eu.kanade.presentation.manga.components.CinematicNonLibraryRecommendationsTab
 import eu.kanade.presentation.manga.components.MangaCover
 import eu.kanade.tachiyomi.ui.library.FilteredLibraryStore
 import eu.kanade.tachiyomi.ui.library.LibraryViewModel
@@ -144,15 +145,15 @@ internal fun CinematicLibraryHub(
 
     val itemComparator = remember(entryRanks) { cinematicItemComparator(entryRanks) }
 
-    val totalPages = 1 + libraries.size
+    val totalPages = 2 + libraries.size
     val pagerState = rememberPagerState(initialPage = 0) { totalPages }
 
     LaunchedEffect(pagerState, libraries) {
         snapshotFlow { pagerState.settledPage }
             .distinctUntilChanged()
             .collect { page ->
-                if (page > 0) {
-                    val lib = libraries.getOrNull(page - 1)
+                if (page >= 2) {
+                    val lib = libraries.getOrNull(page - 2)
                     if (lib != null && lib.id != activeLibraryId) {
                         onSelectLibrary(lib.id)
                     }
@@ -225,16 +226,26 @@ internal fun CinematicLibraryHub(
                             showBorder = barCfg.showBorder,
                         )
                     }
+                    item(key = "pill_discover") {
+                        HubTabPill(
+                            label = "Discover",
+                            selected = pagerState.currentPage == 1,
+                            onClick = { scope.launch { pagerState.animateScrollToPage(1) } },
+                            glassAlpha = hubGlassAlpha,
+                            cornerDp = hubPillCorner,
+                            showBorder = barCfg.showBorder,
+                        )
+                    }
                     items(
                         items = libraries,
                         key = { "pill_lib_${it.id}" },
                     ) { lib ->
-                        val targetPage = libraries.indexOfFirst { it.id == lib.id } + 1
+                        val targetPage = libraries.indexOfFirst { it.id == lib.id } + 2
                         HubTabPill(
                             label = if (lib.isSecret) "${lib.name} (Secret)" else lib.name,
                             selected = pagerState.currentPage == targetPage,
                             onClick = {
-                                if (targetPage in 1 until totalPages) {
+                                if (targetPage in 2 until totalPages) {
                                     scope.launch { pagerState.animateScrollToPage(targetPage) }
                                 }
                             },
@@ -264,7 +275,7 @@ internal fun CinematicLibraryHub(
 
             PullRefresh(
                 refreshing = isRefreshing,
-                enabled = true,
+                enabled = pagerState.currentPage != 1,
                 onRefresh = {
                     scope.launch {
                         if (!onRefresh()) return@launch
@@ -318,12 +329,20 @@ internal fun CinematicLibraryHub(
                             onJumpToLibraryPage = { libId ->
                                 val idx = libraries.indexOfFirst { it.id == libId }
                                 if (idx >= 0) {
-                                    scope.launch { pagerState.animateScrollToPage(idx + 1) }
+                                    scope.launch { pagerState.animateScrollToPage(idx + 2) }
                                 }
                             },
                         )
+                    } else if (pageIndex == 1) {
+                        CinematicNonLibraryRecommendationsTab(
+                            libraryManga = visibleAllManga,
+                            onClickManga = onClickManga,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(bottom = contentPadding.calculateBottomPadding() + 92.dp),
+                        )
                     } else {
-                        val libPair = libraryLanes.getOrNull(pageIndex - 1)
+                        val libPair = libraryLanes.getOrNull(pageIndex - 2)
                         if (libPair != null) {
                             val (lib, libItems) = libPair
                             val allowedCatIds = libraryCategoryIds[lib.id]
