@@ -77,6 +77,7 @@ import eu.kanade.presentation.library.components.LibraryPresetSettingsSection
 import eu.kanade.presentation.library.components.CategoryBackgroundPickerDialog
 import eu.kanade.presentation.library.components.LibraryQuickEffectsSection
 import eu.kanade.presentation.library.components.LibraryRadialPrefs
+import eu.kanade.presentation.manga.components.RecommendationPrefs
 import eu.kanade.tachiyomi.ui.theme.LibraryUiPresetStore
 import tachiyomi.domain.library.model.LibraryManga
 import eu.kanade.tachiyomi.ui.library.LibrarySettingsViewModel
@@ -195,6 +196,7 @@ fun LibrarySettingsDialog(
                             viewModel = viewModel,
                         )
                         2 -> DisplayPage(
+                            category = category,
                             viewModel = viewModel,
                         )
                         3 -> TagsPage(
@@ -645,6 +647,7 @@ private val displayModes = listOf(
 
 @Composable
 private fun ColumnScope.DisplayPage(
+    category: Category?,
     viewModel: LibrarySettingsViewModel,
 ) {
     val displayMode by viewModel.libraryPreferences.displayMode.collectAsState()
@@ -765,6 +768,47 @@ private fun ColumnScope.DisplayPage(
         label = stringResource(MR.strings.action_display_show_number_of_items),
         pref = viewModel.libraryPreferences.categoryNumberOfItems,
     )
+
+    val recContext = LocalContext.current
+    LaunchedEffect(Unit) {
+        RecommendationPrefs.ensureLoaded(recContext)
+    }
+    val libraryRecsEnabled by RecommendationPrefs.libraryRecommendationsEnabled.collectAsState()
+    val disabledRecCategories by RecommendationPrefs.disabledCategoryIds.collectAsState()
+    val isCurrentCategoryEnabled = category == null || category.id !in disabledRecCategories
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = TabbedDialogPaddings.Horizontal, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        FilterChip(
+            selected = libraryRecsEnabled,
+            onClick = { RecommendationPrefs.setLibraryRecommendationsEnabled(recContext, !libraryRecsEnabled) },
+            label = { Text(if (libraryRecsEnabled) "Recommendations: ON" else "Recommendations: OFF") },
+        )
+        if (category != null && libraryRecsEnabled) {
+            FilterChip(
+                selected = isCurrentCategoryEnabled,
+                onClick = {
+                    RecommendationPrefs.setCategoryRecommendationsEnabled(
+                        recContext,
+                        category.id,
+                        !isCurrentCategoryEnabled,
+                    )
+                },
+                label = {
+                    Text(
+                        text = if (isCurrentCategoryEnabled) "Show in ${category.name}" else "Hidden in ${category.name}",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+            )
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)

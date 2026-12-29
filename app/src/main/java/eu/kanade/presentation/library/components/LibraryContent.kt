@@ -34,6 +34,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
 import eu.kanade.core.preference.PreferenceMutableState
 import eu.kanade.presentation.manga.components.HomeRecommendationsSection
+import eu.kanade.presentation.manga.components.RecommendationPrefs
 import eu.kanade.tachiyomi.ui.library.LibraryItem
 import eu.kanade.tachiyomi.ui.theme.CategoryBackgroundStore
 import eu.kanade.tachiyomi.ui.theme.CategoryBarCountMode
@@ -93,6 +94,7 @@ fun LibraryContent(
         LibraryUiPresetStore.ensureLoaded(context)
         CategoryBackgroundStore.ensureLoaded(context)
         CategoryBarStyleStore.ensureLoaded(context)
+        RecommendationPrefs.ensureLoaded(context)
     }
 
     val globalPreset by LibraryUiPresetStore.globalPreset.collectAsState()
@@ -102,6 +104,8 @@ fun LibraryContent(
     val globalBg by CategoryBackgroundStore.globalConfig.collectAsState()
     val categoryBgs by CategoryBackgroundStore.categoryConfigs.collectAsState()
     val categoryBarCfg by CategoryBarStyleStore.config.collectAsState()
+    val libraryRecsEnabled by RecommendationPrefs.libraryRecommendationsEnabled.collectAsState()
+    val disabledRecCategories by RecommendationPrefs.disabledCategoryIds.collectAsState()
 
     val isAppDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val internalPagerState = rememberPagerState(currentPage) { categories.size }
@@ -314,7 +318,8 @@ fun LibraryContent(
                     )
                 }
 
-                if (searchQuery.isNullOrEmpty() && selection.isEmpty() && activeCategoryManga.size >= 2) {
+                val showRecsHere = libraryRecsEnabled && (activeCategory == null || activeCategory.id !in disabledRecCategories)
+                if (showRecsHere && searchQuery.isNullOrEmpty() && selection.isEmpty() && activeCategoryManga.size >= 2) {
                     HomeRecommendationsSection(
                         libraryManga = activeCategoryManga,
                         onClickManga = onClickManga,
