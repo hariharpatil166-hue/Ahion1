@@ -1,5 +1,6 @@
 package eu.kanade.presentation.library.components
 
+import android.content.Context
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -7,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,12 +42,70 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import coil3.compose.AsyncImage
 import eu.kanade.tachiyomi.ui.library.LibraryItem
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import tachiyomi.domain.library.model.LibraryManga
 import tachiyomi.domain.manga.model.MangaCover
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
+
+/**
+ * SharedPreferences-backed settings for switching between:
+ * - Radial Circle Hero UI (true)
+ * - Previous Center-Featured Equally-Spaced Grid UI (false)
+ * and customizing the Radial Circle size (70% .. 160%, default 125%).
+ */
+object LibraryRadialPrefs {
+    private const val PREFS_NAME = "library_radial_ui_prefs"
+    private const val KEY_USE_RADIAL = "use_radial_circle_ui"
+    private const val KEY_CIRCLE_SCALE = "radial_circle_scale_percent"
+
+    const val MIN_SCALE_PERCENT = 70
+    const val MAX_SCALE_PERCENT = 160
+    const val DEFAULT_SCALE_PERCENT = 125
+
+    private var loaded = false
+
+    private val _useRadialCircleUi = MutableStateFlow(true)
+    val useRadialCircleUi: StateFlow<Boolean> = _useRadialCircleUi.asStateFlow()
+
+    private val _circleScalePercent = MutableStateFlow(DEFAULT_SCALE_PERCENT)
+    val circleScalePercent: StateFlow<Int> = _circleScalePercent.asStateFlow()
+
+    fun ensureLoaded(context: Context) {
+        if (loaded) return
+        loaded = true
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        _useRadialCircleUi.value = prefs.getBoolean(KEY_USE_RADIAL, true)
+        _circleScalePercent.value = prefs
+            .getInt(KEY_CIRCLE_SCALE, DEFAULT_SCALE_PERCENT)
+            .coerceIn(MIN_SCALE_PERCENT, MAX_SCALE_PERCENT)
+    }
+
+    fun setUseRadialCircleUi(context: Context, enabled: Boolean) {
+        ensureLoaded(context)
+        _useRadialCircleUi.value = enabled
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_USE_RADIAL, enabled)
+            .apply()
+    }
+
+    fun setCircleScalePercent(context: Context, percent: Int) {
+        ensureLoaded(context)
+        val clamped = percent.coerceIn(MIN_SCALE_PERCENT, MAX_SCALE_PERCENT)
+        _circleScalePercent.value = clamped
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_CIRCLE_SCALE, clamped)
+            .apply()
+    }
+}
 
 internal data class RadialLibrarySplit(
     val centerItem: LibraryItem?,
@@ -94,6 +154,7 @@ internal fun splitForRadialHero(
 
 /**
  * Displays the highest-ranked manga in the center with surrounding mangas arranged in a circle.
+ * [circleScalePercent] controls the overall size (70..160, default 125).
  * As [collapseProgress] moves from 0f (top) to 1f (scrolled down), the circle smoothly shrinks
  * inward and slides upward.
  */
@@ -105,112 +166,129 @@ internal fun LibraryRadialHero(
     entryRanks: Map<Long, Int>,
     selection: Set<Long>,
     collapseProgress: Float,
+    circleScalePercent: Int = LibraryRadialPrefs.DEFAULT_SCALE_PERCENT,
     onClick: (LibraryManga) -> Unit,
     onLongClick: (LibraryManga) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val progress = collapseProgress.coerceIn(0f, 1f)
     val density = LocalDensity.current
+    val sizeMultiplier = (circleScalePercent / 100f).coerceIn(0.7f, 1.6f)
 
     // Shrink & slide-up values driven directly by scroll progress
-    val scale = 1f - (0.52f * progress) // 1.0 -> 0.48
-    val slideUpPx = with(density) { (76.dp * progress).toPx() }
+    val scrollScale = 1f - (0.52f * progress) // 1.0 -> 0.48
+    val slideUpPx = with(density) { (84.dp * progress).toPx() }
     val alpha = (1f - progress * 0.85f).coerceIn(0.15f, 1f)
 
-    val orbitRadiusDp: Dp = lerp(124.dp, 54.dp, progress)
-    val orbitRadiusPx = with(density) { orbitRadiusDp.toPx() }
-    val centerSize: Dp = lerp(112.dp, 76.dp, progress)
-    val orbitSize: Dp = lerp(68.dp, 46.dp, progress)
+    val ringColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.24f * (1f - progress * 0.5f))
+    val glowColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
 
-    val ringColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f * (1f - progress * 0.5f))
-    val glowColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(352.dp)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                translationY = -slideUpPx
-                this.alpha = alpha
-            },
+    BoxWithConstraints(
+        modifier = modifier.fillMaxWidth(),
         contentAlignment = Alignment.Center,
     ) {
-        // Subtle orbital ring + ambient glow behind the center manga
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(glowColor, Color.Transparent),
-                    center = center,
-                    radius = orbitRadiusPx * 1.35f,
-                ),
-                radius = orbitRadiusPx * 1.35f,
-                center = center,
-            )
-            drawCircle(
-                color = ringColor,
-                radius = orbitRadiusPx,
-                center = center,
-                style = Stroke(width = 1.5.dp.toPx()),
-            )
-        }
+        val centerExpanded = (118.dp * sizeMultiplier).coerceIn(82.dp, 176.dp)
+        val centerCollapsed = (76.dp * sizeMultiplier).coerceIn(54.dp, 112.dp)
+        val orbitExpanded = (72.dp * sizeMultiplier).coerceIn(50.dp, 108.dp)
+        val orbitCollapsed = (46.dp * sizeMultiplier).coerceIn(34.dp, 68.dp)
 
-        // Orbiting mangas arranged evenly in a 360-degree circle around the center
-        val count = orbitItems.size
-        orbitItems.forEachIndexed { index, item ->
-            val angleRad = (2.0 * PI * index / count) - (PI / 2.0)
-            val offsetX = (cos(angleRad) * orbitRadiusPx).roundToInt()
-            val offsetY = (sin(angleRad) * orbitRadiusPx).roundToInt()
+        val maxSafeRadius = ((maxWidth - orbitExpanded) / 2f - 10.dp).coerceAtLeast(80.dp)
+        val expandedRadius = minOf(132.dp * sizeMultiplier, maxSafeRadius)
+        val collapsedRadius = (expandedRadius * 0.44f).coerceAtLeast(48.dp)
 
-            val manga = item.libraryManga.manga
-            val isSelected = manga.id in selection
-            val rank = entryRanks[manga.id]
+        val orbitRadiusDp: Dp = lerp(expandedRadius, collapsedRadius, progress)
+        val orbitRadiusPx = with(density) { orbitRadiusDp.toPx() }
+        val centerSize: Dp = lerp(centerExpanded, centerCollapsed, progress)
+        val orbitSize: Dp = lerp(orbitExpanded, orbitCollapsed, progress)
+        val containerHeight = (expandedRadius * 2f) + orbitExpanded + 40.dp
 
-            RadialMangaNode(
-                item = item,
-                rank = rank,
-                isSelected = isSelected,
-                size = orbitSize,
-                isCenter = false,
-                onClick = { onClick(item.libraryManga) },
-                onLongClick = { onLongClick(item.libraryManga) },
-                modifier = Modifier.offset { IntOffset(offsetX, offsetY) },
-            )
-        }
-
-        // Center featured (highest-ranked) manga
-        val centerManga = centerItem.libraryManga.manga
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(containerHeight)
+                .graphicsLayer {
+                    scaleX = scrollScale
+                    scaleY = scrollScale
+                    translationY = -slideUpPx
+                    this.alpha = alpha
+                },
+            contentAlignment = Alignment.Center,
         ) {
-            RadialMangaNode(
-                item = centerItem,
-                rank = entryRanks[centerManga.id],
-                isSelected = centerManga.id in selection,
-                size = centerSize,
-                isCenter = true,
-                onClick = { onClick(centerItem.libraryManga) },
-                onLongClick = { onLongClick(centerItem.libraryManga) },
-            )
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-                modifier = Modifier
-                    .padding(top = 6.dp)
-                    .widthIn(max = 148.dp),
-            ) {
-                Text(
-                    text = centerManga.title,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+            // Subtle orbital ring + ambient glow behind the center manga
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(glowColor, Color.Transparent),
+                        center = center,
+                        radius = orbitRadiusPx * 1.35f,
+                    ),
+                    radius = orbitRadiusPx * 1.35f,
+                    center = center,
                 )
+                drawCircle(
+                    color = ringColor,
+                    radius = orbitRadiusPx,
+                    center = center,
+                    style = Stroke(width = 1.5.dp.toPx()),
+                )
+            }
+
+            // Orbiting mangas arranged evenly in a 360-degree circle around the center
+            val count = orbitItems.size
+            orbitItems.forEachIndexed { index, item ->
+                val angleRad = (2.0 * PI * index / count) - (PI / 2.0)
+                val offsetX = (cos(angleRad) * orbitRadiusPx).roundToInt()
+                val offsetY = (sin(angleRad) * orbitRadiusPx).roundToInt()
+
+                val manga = item.libraryManga.manga
+                val isSelected = manga.id in selection
+                val rank = entryRanks[manga.id]
+
+                RadialMangaNode(
+                    item = item,
+                    rank = rank,
+                    isSelected = isSelected,
+                    size = orbitSize,
+                    isCenter = false,
+                    onClick = { onClick(item.libraryManga) },
+                    onLongClick = { onLongClick(item.libraryManga) },
+                    modifier = Modifier.offset { IntOffset(offsetX, offsetY) },
+                )
+            }
+
+            // Center featured (highest-ranked) manga
+            val centerManga = centerItem.libraryManga.manga
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                RadialMangaNode(
+                    item = centerItem,
+                    rank = entryRanks[centerManga.id],
+                    isSelected = centerManga.id in selection,
+                    size = centerSize,
+                    isCenter = true,
+                    onClick = { onClick(centerItem.libraryManga) },
+                    onLongClick = { onLongClick(centerItem.libraryManga) },
+                )
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .padding(top = 6.dp)
+                        .widthIn(max = 160.dp),
+                ) {
+                    Text(
+                        text = centerManga.title,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                    )
+                }
             }
         }
     }

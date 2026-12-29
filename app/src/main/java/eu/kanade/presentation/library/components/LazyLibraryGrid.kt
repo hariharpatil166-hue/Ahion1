@@ -16,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import eu.kanade.presentation.browse.components.BrowseSourceLoadingItem
+import eu.kanade.tachiyomi.ui.library.LibraryItem
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.FastScrollLazyVerticalGrid
 import tachiyomi.presentation.core.i18n.stringResource
@@ -88,4 +89,53 @@ internal fun LazyGridScope.globalSearchItem(
             )
         }
     }
+}
+
+/**
+ * Arranges each grid row so the highest-ranked manga (lowest rank number in [entryRanks])
+ * or, if unranked, the most recently read/seen manga (`lastRead`) sits in the center slot.
+ */
+internal fun arrangeCenterFeatured(
+    items: List<LibraryItem>,
+    columns: Int,
+    entryRanks: Map<Long, Int>,
+): List<LibraryItem> {
+    if (items.size <= 2) return items
+    val effectiveCols = if (columns <= 0) 3 else columns
+    if (effectiveCols < 3) return items
+
+    val centerIndex = effectiveCols / 2
+    val result = ArrayList<LibraryItem>(items.size)
+
+    var i = 0
+    while (i < items.size) {
+        val end = minOf(i + effectiveCols, items.size)
+        val row = items.subList(i, end)
+        if (row.size < 3) {
+            result.addAll(row)
+        } else {
+            val featuredIdx = row.indices.minWith(
+                compareBy<Int> { idx ->
+                    entryRanks[row[idx].libraryManga.manga.id] ?: Int.MAX_VALUE
+                }.thenByDescending { idx ->
+                    row[idx].libraryManga.lastRead?.toEpochMilliseconds() ?: Long.MIN_VALUE
+                },
+            )
+            val featured = row[featuredIdx]
+            val others = row.filterIndexed { idx, _ -> idx != featuredIdx }
+            val targetCenter = minOf(centerIndex, row.lastIndex)
+            val arranged = ArrayList<LibraryItem>(row.size)
+            var otherCursor = 0
+            for (slot in row.indices) {
+                if (slot == targetCenter) {
+                    arranged.add(featured)
+                } else {
+                    arranged.add(others[otherCursor++])
+                }
+            }
+            result.addAll(arranged)
+        }
+        i = end
+    }
+    return result
 }

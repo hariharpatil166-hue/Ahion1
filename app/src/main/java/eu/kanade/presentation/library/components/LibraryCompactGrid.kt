@@ -40,6 +40,7 @@ internal fun LibraryCompactGrid(
     remember(context) {
         AmbientEffectStore.ensureLoaded(context)
         LibraryUiExtrasStore.ensureLoaded(context)
+        LibraryRadialPrefs.ensureLoaded(context)
     }
     val entryRanks by FilteredLibraryStore.entryRanks.collectAsState()
     val libEffects by AmbientEffectStore.libraryEffects.collectAsState()
@@ -47,8 +48,11 @@ internal fun LibraryCompactGrid(
     val mangaEffects by AmbientEffectStore.mangaEffects.collectAsState()
     val activeLibraryId by AmbientEffectStore.currentActiveLibraryId.collectAsState()
     val coverBorderEffectsEnabled by LibraryUiExtrasStore.coverBorderEffectsEnabled.collectAsState()
+    val useRadialCircleUi by LibraryRadialPrefs.useRadialCircleUi.collectAsState()
+    val circleScalePercent by LibraryRadialPrefs.circleScalePercent.collectAsState()
+
     val gridState = rememberLazyGridState()
-    val showRadialHero = searchQuery.isNullOrEmpty() && items.size >= 2
+    val showRadialHero = useRadialCircleUi && searchQuery.isNullOrEmpty() && items.size >= 2
     val radialSplit = remember(items, entryRanks, showRadialHero) {
         if (showRadialHero) {
             splitForRadialHero(items, entryRanks)
@@ -56,7 +60,14 @@ internal fun LibraryCompactGrid(
             RadialLibrarySplit(null, emptyList(), items)
         }
     }
-    val collapseRangePx = with(LocalDensity.current) { 260.dp.toPx() }
+    val gridItems = remember(radialSplit.remainingItems, columns, entryRanks, useRadialCircleUi) {
+        if (useRadialCircleUi) {
+            radialSplit.remainingItems
+        } else {
+            arrangeCenterFeatured(radialSplit.remainingItems, columns, entryRanks)
+        }
+    }
+    val collapseRangePx = with(LocalDensity.current) { 280.dp.toPx() }
     val collapseProgress by remember(collapseRangePx) {
         derivedStateOf {
             when {
@@ -65,7 +76,6 @@ internal fun LibraryCompactGrid(
             }
         }
     }
-    val gridItems = radialSplit.remainingItems
 
     LazyLibraryGrid(
         modifier = Modifier.fillMaxSize(),
@@ -87,6 +97,7 @@ internal fun LibraryCompactGrid(
                     entryRanks = entryRanks,
                     selection = selection,
                     collapseProgress = collapseProgress,
+                    circleScalePercent = circleScalePercent,
                     onClick = onClick,
                     onLongClick = onLongClick,
                 )

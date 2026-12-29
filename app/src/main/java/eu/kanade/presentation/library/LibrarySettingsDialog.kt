@@ -65,6 +65,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -75,6 +76,7 @@ import eu.kanade.presentation.components.toTabTitles
 import eu.kanade.presentation.library.components.LibraryPresetSettingsSection
 import eu.kanade.presentation.library.components.CategoryBackgroundPickerDialog
 import eu.kanade.presentation.library.components.LibraryQuickEffectsSection
+import eu.kanade.presentation.library.components.LibraryRadialPrefs
 import eu.kanade.tachiyomi.ui.theme.LibraryUiPresetStore
 import tachiyomi.domain.library.model.LibraryManga
 import eu.kanade.tachiyomi.ui.library.LibrarySettingsViewModel
@@ -679,6 +681,43 @@ private fun ColumnScope.DisplayPage(
             onChange = columnPreference::set,
             pillColor = MaterialTheme.colorScheme.surfaceContainerHighest,
         )
+
+        val context = LocalContext.current
+        LaunchedEffect(Unit) {
+            LibraryRadialPrefs.ensureLoaded(context)
+        }
+        val useRadialCircleUi by LibraryRadialPrefs.useRadialCircleUi.collectAsState()
+        val circleScalePercent by LibraryRadialPrefs.circleScalePercent.collectAsState()
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = TabbedDialogPaddings.Horizontal, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FilterChip(
+                selected = useRadialCircleUi,
+                onClick = { LibraryRadialPrefs.setUseRadialCircleUi(context, true) },
+                label = { Text("Radial Circle UI") },
+            )
+            FilterChip(
+                selected = !useRadialCircleUi,
+                onClick = { LibraryRadialPrefs.setUseRadialCircleUi(context, false) },
+                label = { Text("Center Grid UI") },
+            )
+        }
+
+        if (useRadialCircleUi) {
+            SliderItem(
+                value = circleScalePercent,
+                valueRange = LibraryRadialPrefs.MIN_SCALE_PERCENT..LibraryRadialPrefs.MAX_SCALE_PERCENT,
+                label = "Circle Size",
+                valueString = "$circleScalePercent%",
+                onChange = { LibraryRadialPrefs.setCircleScalePercent(context, it) },
+                pillColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            )
+        }
     }
 
     HeadingItem(MR.strings.overlay_header)
