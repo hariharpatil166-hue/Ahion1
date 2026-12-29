@@ -661,8 +661,8 @@ class DownloadCache(
                                 it.name?.endsWith(Downloader.TMP_DIR_SUFFIX) == true -> null
                                 // Folder of images
                                 it.isDirectory -> it.name
-                                // CBZ files
-                                it.isFile && (it.extension == "cbz" || it.extension == "zip") ->
+                                // CBZ / ZIP / PDF files
+                                it.isFile && (it.extension == "cbz" || it.extension == "zip" || it.extension == "pdf") ->
                                     it.nameWithoutExtension
                                 // Anything else is irrelevant
                                 else -> null

@@ -167,6 +167,14 @@ class NovelDownloadPreferences(
         0, // Default to store for backwards compatibility
     )
 
+    /**
+     * Also convert downloaded novel chapter HTML into a standalone .pdf file alongside the chapter archive.
+     */
+    fun exportChaptersAsPdf() = preferenceStore.getBoolean(
+        "novel_export_chapters_as_pdf",
+        false,
+    )
+
     @Volatile
     private var cachedOverridesJson: String? = null
 

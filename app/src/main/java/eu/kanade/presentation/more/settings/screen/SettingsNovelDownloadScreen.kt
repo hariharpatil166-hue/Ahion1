@@ -218,6 +218,11 @@ object SettingsNovelDownloadScreen : SearchableSettings {
                         }
                     },
                 ),
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = prefs.exportChaptersAsPdf(),
+                    title = "Export novel chapters as PDF",
+                    subtitle = "Convert downloaded novel HTML into .pdf files alongside the chapter archive",
+                ),
                 Preference.PreferenceItem.SliderPreference(
                     preference = downloadPreferences.epubCompressionLevel,
                     valueRange = -1..9,

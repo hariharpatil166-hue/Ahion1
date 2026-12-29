@@ -30,6 +30,7 @@ internal class DownloadPageLoader(
     private val context: Context by injectLazy()
 
     private var archivePageLoader: ArchivePageLoader? = null
+    private var pdfPageLoader: PdfPageLoader? = null
 
     override var isLocal: Boolean = true
 
@@ -49,8 +50,13 @@ internal class DownloadPageLoader(
         }
 
         return if (chapterPath?.isFile == true) {
-            logcat { "DownloadPageLoader.getPages: Loading from archive" }
-            getPagesFromArchive(chapterPath)
+            if (chapterPath.name?.endsWith(".pdf", ignoreCase = true) == true) {
+                logcat { "DownloadPageLoader.getPages: Loading from PDF" }
+                getPagesFromPdf(chapterPath)
+            } else {
+                logcat { "DownloadPageLoader.getPages: Loading from archive" }
+                getPagesFromArchive(chapterPath)
+            }
         } else {
             logcat { "DownloadPageLoader.getPages: Loading from directory" }
             getPagesFromDirectory(chapterPath)
@@ -60,6 +66,12 @@ internal class DownloadPageLoader(
     override fun recycle() {
         super.recycle()
         archivePageLoader?.recycle()
+        pdfPageLoader?.recycle()
+    }
+
+    private suspend fun getPagesFromPdf(file: UniFile): List<ReaderPage> {
+        val loader = PdfPageLoader(context, file).also { pdfPageLoader = it }
+        return loader.getPages()
     }
 
     private suspend fun getPagesFromArchive(file: UniFile): List<ReaderPage> {
@@ -128,6 +140,7 @@ internal class DownloadPageLoader(
 
     override suspend fun loadPage(page: ReaderPage) {
         archivePageLoader?.loadPage(page)
+        pdfPageLoader?.loadPage(page)
     }
 
     private fun String.isHtmlContentPath(): Boolean {

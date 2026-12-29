@@ -305,12 +305,14 @@ class DownloadProvider(
             // Archived chapters
             add("$chapterDirName.cbz")
             add("$chapterDirName.zip")
+            add("$chapterDirName.pdf")
 
             // any legacy names
             legacyChapterDirNames.forEach {
                 add(it)
                 add("$it.cbz")
                 add("$it.zip")
+                add("$it.pdf")
             }
         }
     }

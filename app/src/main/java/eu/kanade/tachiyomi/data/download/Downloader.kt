@@ -1,6 +1,8 @@
 package eu.kanade.tachiyomi.data.download
 
 import android.content.Context
+import android.graphics.BitmapFactory
+import android.graphics.pdf.PdfDocument
 import com.hippo.unifile.UniFile
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
@@ -25,6 +27,7 @@ import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.source.rateLimitHost
 import eu.kanade.tachiyomi.util.chapter.ChapterImageEmbedder
+import eu.kanade.tachiyomi.util.lang.compareToCaseInsensitiveNaturalOrder
 import eu.kanade.tachiyomi.util.storage.DiskUtil
 import eu.kanade.tachiyomi.util.storage.DiskUtil.NOMEDIA_FILE
 import eu.kanade.tachiyomi.util.storage.saveTo
@@ -575,7 +578,11 @@ class Downloader(
         // Being stopped after the download is moved into place but before it's indexed leaves a finished download
         // on disk that is still queued, and downloading it again would save a second copy next to it
         val archiveName = "$chapterDirname.${if (isNovel) "zip" else "cbz"}"
-        if (mangaDir.findFile(archiveName) != null || mangaDir.findFile(chapterDirname) != null) {
+        val pdfName = "$chapterDirname.pdf"
+        if (mangaDir.findFile(archiveName) != null ||
+            (!isNovel && mangaDir.findFile(pdfName) != null) ||
+            mangaDir.findFile(chapterDirname) != null
+        ) {
             mangaDir.findFile(chapterDirname + TMP_DIR_SUFFIX)?.delete()
             cache.addChapter(chapterDirname, mangaDir, mangaForCache(download))
             download.status = Download.State.DOWNLOADED
@@ -675,8 +682,15 @@ class Downloader(
                 )
             }
 
+            // Export novel HTML to PDF alongside the normal chapter archive if enabled
+            if (isNovel && novelDownloadPreferences.exportChaptersAsPdf().get()) {
+                exportNovelChapterAsPdf(mangaDir, chapterDirname, tmpDir, download.chapterName)
+            }
+
             // Only rename the directory if it's downloaded
-            if (downloadPreferences.saveChaptersAsCBZ.get()) {
+            if (!isNovel && downloadPreferences.saveChaptersAsPdf.get()) {
+                archiveChapterAsPdf(mangaDir, chapterDirname, tmpDir)
+            } else if (downloadPreferences.saveChaptersAsCBZ.get()) {
                 archiveChapter(mangaDir, chapterDirname, tmpDir, isNovel = isNovel)
             } else {
                 tmpDir.renameTo(chapterDirname)
@@ -1000,6 +1014,81 @@ class Downloader(
             }
         }
         zip.renameTo("$dirname.$extension")
+        tmpDir.delete()
+    }
+
+    /**
+     * Converts downloaded novel HTML files into a standalone .pdf file in [mangaDir].
+     * Kept alongside the normal .zip/folder so the in-app Novel Reader, TTS, and Translation keep working.
+     */
+    private fun exportNovelChapterAsPdf(
+        mangaDir: UniFile,
+        dirname: String,
+        tmpDir: UniFile,
+        chapterTitle: String?,
+    ) {
+        val pdfFile = mangaDir.createFile("$dirname.pdf$TMP_DIR_SUFFIX") ?: return
+        try {
+            NovelHtmlPdfConverter.convertDirectoryToPdf(tmpDir, pdfFile, chapterTitle)
+            mangaDir.findFile("$dirname.pdf")?.delete()
+            pdfFile.renameTo("$dirname.pdf")
+        } catch (e: Throwable) {
+            pdfFile.delete()
+            logcat(LogPriority.ERROR, e) { "Failed to export novel chapter as PDF: $dirname" }
+        }
+    }
+
+    /**
+     * Combines all downloaded manga page images into a single .pdf file.
+     */
+    private fun archiveChapterAsPdf(
+        mangaDir: UniFile,
+        dirname: String,
+        tmpDir: UniFile,
+    ) {
+        val imageFiles = tmpDir.listFiles().orEmpty()
+            .filter { file ->
+                val name = file.name.orEmpty()
+                file.isFile &&
+                    name != COMIC_INFO_FILE &&
+                    name != NOMEDIA_FILE &&
+                    ImageUtil.isImage(name) { file.openInputStream() }
+            }
+            .sortedWith { f1, f2 ->
+                f1.name.orEmpty().compareToCaseInsensitiveNaturalOrder(f2.name.orEmpty())
+            }
+
+        val pdfFile = mangaDir.createFile("$dirname.pdf$TMP_DIR_SUFFIX")!!
+        val pdfDocument = PdfDocument()
+        try {
+            var pageNumber = 1
+            for (file in imageFiles) {
+                val bitmap = file.openInputStream().use { input ->
+                    BitmapFactory.decodeStream(input)
+                } ?: continue
+                try {
+                    val pageInfo = PdfDocument.PageInfo.Builder(
+                        bitmap.width.coerceAtLeast(1),
+                        bitmap.height.coerceAtLeast(1),
+                        pageNumber++,
+                    ).create()
+                    val page = pdfDocument.startPage(pageInfo)
+                    page.canvas.drawBitmap(bitmap, 0f, 0f, null)
+                    pdfDocument.finishPage(page)
+                } finally {
+                    bitmap.recycle()
+                }
+            }
+            pdfFile.openOutputStream().use { output ->
+                pdfDocument.writeTo(output)
+            }
+        } catch (e: Throwable) {
+            pdfFile.delete()
+            throw e
+        } finally {
+            pdfDocument.close()
+        }
+        pdfFile.renameTo("$dirname.pdf")
         tmpDir.delete()
     }
 

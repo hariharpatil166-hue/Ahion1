@@ -59,6 +59,11 @@ object SettingsDownloadScreen : SearchableSettings {
                     preference = downloadPreferences.saveChaptersAsCBZ,
                     title = stringResource(MR.strings.save_chapter_as_cbz),
                 ).takeUnless { hideMangaUi },
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = downloadPreferences.saveChaptersAsPdf,
+                    title = "Save chapters as PDF",
+                    subtitle = "Save downloaded manga chapters as .pdf files instead of .cbz",
+                ).takeUnless { hideMangaUi },
                 Preference.PreferenceItem.SliderPreference(
                     preference = downloadPreferences.parallelSourceLimit,
                     valueRange = 1..15,
