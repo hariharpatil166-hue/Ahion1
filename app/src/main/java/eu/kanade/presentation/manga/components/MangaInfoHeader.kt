@@ -7,6 +7,7 @@ import androidx.compose.animation.graphics.res.animatedVectorResource
 import androidx.compose.animation.graphics.res.rememberAnimatedVectorPainter
 import androidx.compose.animation.graphics.vector.AnimatedImageVector
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -40,6 +41,7 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -143,6 +145,7 @@ fun MangaInfoBox(
     LaunchedEffect(Unit) {
         FilteredLibraryStore.ensureLoaded(context)
         CinematicUiStore.ensureLoaded(context)
+        MangaReadCountStore.ensureLoaded(context)
     }
     val entryRanks by FilteredLibraryStore.entryRanks.collectAsState()
     val genreBlendEnabled by CinematicUiStore.genreBlendEnabled.collectAsState()
@@ -454,6 +457,8 @@ private fun MangaAndSourceTitlesLarge(
             doSearch = doSearch,
             textAlign = TextAlign.Center,
         )
+        Spacer(modifier = Modifier.height(8.dp))
+        MangaReadCountRow(mangaId = manga.id)
     }
 }
 
@@ -516,6 +521,8 @@ private fun MangaAndSourceTitlesSmall(
                 doSearch = doSearch,
                 textAlign = if (t < 0.45f) TextAlign.Center else TextAlign.Start,
             )
+            Spacer(modifier = Modifier.height(6.dp))
+            MangaReadCountRow(mangaId = manga.id)
         }
 
         MangaCover.Book(
@@ -918,6 +925,74 @@ private fun RowScope.MangaActionButton(
                 fontSize = 12.sp,
                 textAlign = TextAlign.Center,
             )
+        }
+    }
+}
+
+
+@Composable
+private fun MangaReadCountRow(
+    mangaId: Long,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val counts by MangaReadCountStore.counts.collectAsState()
+    val readCount = counts[mangaId] ?: 0
+
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "Read: ${readCount}×",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .clickable(enabled = readCount > 0) {
+                        MangaReadCountStore.decrement(context, mangaId)
+                    },
+            ) {
+                Text(
+                    text = "−",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = if (readCount > 0) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = DISABLED_ALPHA)
+                    },
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                )
+            }
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .clickable {
+                        MangaReadCountStore.increment(context, mangaId)
+                    },
+            ) {
+                Text(
+                    text = "+",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                )
+            }
         }
     }
 }
