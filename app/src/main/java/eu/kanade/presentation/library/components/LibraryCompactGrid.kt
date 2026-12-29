@@ -6,6 +6,11 @@ import eu.kanade.tachiyomi.ui.theme.AmbientEffectStore
 import eu.kanade.tachiyomi.ui.theme.AmbientEffectType
 import eu.kanade.tachiyomi.ui.theme.LibraryUiExtrasStore
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -42,19 +47,58 @@ internal fun LibraryCompactGrid(
     val mangaEffects by AmbientEffectStore.mangaEffects.collectAsState()
     val activeLibraryId by AmbientEffectStore.currentActiveLibraryId.collectAsState()
     val coverBorderEffectsEnabled by LibraryUiExtrasStore.coverBorderEffectsEnabled.collectAsState()
+    val gridState = rememberLazyGridState()
+    val showRadialHero = searchQuery.isNullOrEmpty() && items.size >= 2
+    val radialSplit = remember(items, entryRanks, showRadialHero) {
+        if (showRadialHero) {
+            splitForRadialHero(items, entryRanks)
+        } else {
+            RadialLibrarySplit(null, emptyList(), items)
+        }
+    }
+    val collapseRangePx = with(LocalDensity.current) { 260.dp.toPx() }
+    val collapseProgress by remember(collapseRangePx) {
+        derivedStateOf {
+            when {
+                gridState.firstVisibleItemIndex > 0 -> 1f
+                else -> (gridState.firstVisibleItemScrollOffset / collapseRangePx).coerceIn(0f, 1f)
+            }
+        }
+    }
+    val gridItems = radialSplit.remainingItems
+
     LazyLibraryGrid(
         modifier = Modifier.fillMaxSize(),
         columns = columns,
         contentPadding = contentPadding,
+        state = gridState,
     ) {
         globalSearchItem(searchQuery, onGlobalSearchClicked)
 
+        radialSplit.centerItem?.let { centerItem ->
+            item(
+                key = "library_radial_hero",
+                span = { GridItemSpan(maxLineSpan) },
+                contentType = "library_radial_hero",
+            ) {
+                LibraryRadialHero(
+                    centerItem = centerItem,
+                    orbitItems = radialSplit.orbitItems,
+                    entryRanks = entryRanks,
+                    selection = selection,
+                    collapseProgress = collapseProgress,
+                    onClick = onClick,
+                    onLongClick = onLongClick,
+                )
+            }
+        }
+
         items(
-            count = items.size,
-            key = { items.libraryItemKey(it) },
+            count = gridItems.size,
+            key = { gridItems.libraryItemKey(it) },
             contentType = { "library_compact_grid_item" },
         ) { index ->
-            val libraryItem = items[index]
+            val libraryItem = gridItems[index]
             val manga = libraryItem.libraryManga.manga
             val coverBorderEffect = if (coverBorderEffectsEnabled) {
                 AmbientEffectStore.resolveEffect(
