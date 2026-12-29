@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.ui.more
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -13,6 +14,8 @@ import dev.zacsweers.metro.ContributesIntoMap
 import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactory
 import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactoryKey
 import eu.kanade.domain.base.BasePreferences
+import eu.kanade.tachiyomi.data.updater.AppUpdateChecker
+import eu.kanade.tachiyomi.data.updater.GITHUB_REPO
 import eu.kanade.tachiyomi.extension.util.ExtensionInstaller
 import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.network.NetworkHelper
@@ -36,11 +39,13 @@ import java.io.File
 
 @AssistedInject
 class NewUpdateScreenModel(
+    @Assisted private val versionName: String,
     @Assisted changelogInfo: String,
     @Assisted private val downloadLink: String,
     private val context: Context,
     private val network: NetworkHelper,
     private val preferences: BasePreferences,
+    private val appUpdateChecker: AppUpdateChecker,
 ) : ViewModel() {
 
     val state: StateFlow<NewUpdateScreenModel.State>
@@ -50,11 +55,18 @@ class NewUpdateScreenModel(
     @ManualViewModelAssistedFactoryKey
     @ContributesIntoMap(AppScope::class)
     interface Factory : ManualViewModelAssistedFactory {
-        fun create(changelogInfo: String, downloadLink: String): NewUpdateScreenModel
+        fun create(
+            versionName: String,
+            changelogInfo: String,
+            downloadLink: String,
+        ): NewUpdateScreenModel
     }
 
     private val apkFile: File
         get() = File(context.externalCacheDir, "update.apk")
+
+    private val patchFile: File
+        get() = File(context.externalCacheDir, "update.patch")
 
     private var downloadJob: Job? = null
 
@@ -64,28 +76,86 @@ class NewUpdateScreenModel(
         downloadJob = viewModelScope.launch {
             state.update { it.copy(downloadProgress = 0, stage = Stage.Downloading) }
             try {
-                withContext(Dispatchers.IO) { downloadApk() }
+                withContext(Dispatchers.IO) {
+                    val patched = tryDeltaPatchUpdate()
+                    if (!patched) {
+                        logcat(LogPriority.INFO) { "Delta patch unavailable or failed; falling back to full APK" }
+                        state.update { it.copy(downloadProgress = 0, stage = Stage.Downloading) }
+                        downloadFile(downloadLink, apkFile)
+                    }
+                }
                 state.update { it.copy(downloadProgress = 100, stage = Stage.Downloaded) }
+                installUpdate()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 logcat(LogPriority.ERROR, e)
+                patchFile.delete()
                 apkFile.delete()
                 state.update { it.copy(stage = Stage.Failed) }
             }
         }
     }
 
-    private suspend fun downloadApk() {
-        val progressListener = object : ProgressListener {
-            // Progress of the download
-            var savedProgress = 0
+    private suspend fun tryDeltaPatchUpdate(): Boolean {
+        val newTag = if (versionName.startsWith("v")) versionName else "v$versionName"
+        val abi = Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64-v8a"
+        val baseUrl = downloadLink.substringBeforeLast("/", "").ifBlank {
+            "https://github.com/$GITHUB_REPO/releases/download/$newTag"
+        }
 
-            // Keep track of the last update sent to avoid updating the state too often.
+        val patchAssetName = appUpdateChecker.expectedPatchAssetName(newTag)
+        val patchUrl = "$baseUrl/$patchAssetName"
+        val shaUrl = "$baseUrl/$abi-$newTag.sha256"
+
+        logcat(LogPriority.INFO) { "Checking for delta patch: $patchUrl" }
+        val downloadedPatch = try {
+            downloadFile(patchUrl, patchFile)
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logcat(LogPriority.WARN) { "Delta patch not found ($patchAssetName): ${e.message}" }
+            patchFile.delete()
+            false
+        }
+
+        if (!downloadedPatch || !patchFile.exists()) return false
+
+        val expectedSha256 = try {
+            network.client.rateLimitExempt()
+                .newCall(GET(shaUrl))
+                .awaitSuccess()
+                .body
+                .string()
+                .trim()
+                .takeIf { it.length == 64 }
+        } catch (_: Exception) {
+            null
+        }
+
+        state.update { it.copy(stage = Stage.Patching) }
+        val success = try {
+            appUpdateChecker.applyDeltaPatch(
+                context = context,
+                patchFile = patchFile,
+                outputApkFile = apkFile,
+                expectedSha256 = expectedSha256,
+            )
+        } finally {
+            patchFile.delete()
+        }
+        return success
+    }
+
+    private suspend fun downloadFile(url: String, destination: File) {
+        val progressListener = object : ProgressListener {
+            var savedProgress = 0
             var lastTick = 0L
 
             override fun update(bytesRead: Long, contentLength: Long, done: Boolean) {
-                val progress = (100 * (bytesRead.toFloat() / contentLength)).toInt()
+                if (contentLength <= 0L) return
+                val progress = (100 * (bytesRead.toFloat() / contentLength)).toInt().coerceIn(0, 100)
                 val currentTime = System.currentTimeMillis()
                 if (progress > savedProgress && currentTime - 200 > lastTick) {
                     savedProgress = progress
@@ -96,9 +166,9 @@ class NewUpdateScreenModel(
         }
 
         val response = network.client.rateLimitExempt()
-            .newCachelessCallWithProgress(GET(downloadLink), progressListener)
+            .newCachelessCallWithProgress(GET(url), progressListener)
             .awaitSuccess()
-        response.body.source().saveTo(apkFile)
+        response.body.source().saveTo(destination)
     }
 
     fun skipUpdate(versionName: String) {
@@ -124,6 +194,7 @@ class NewUpdateScreenModel(
     enum class Stage {
         Available,
         Downloading,
+        Patching,
         Downloaded,
         Failed,
     }

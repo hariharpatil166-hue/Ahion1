@@ -28,7 +28,11 @@ class NewUpdateScreen(
         }
         val viewModel =
             assistedMetroViewModel<NewUpdateScreenModel, NewUpdateScreenModel.Factory> {
-                create(changelogInfo = changelogInfoNoChecksum, downloadLink = downloadLink)
+                create(
+                    versionName = versionName,
+                    changelogInfo = changelogInfoNoChecksum,
+                    downloadLink = downloadLink,
+                )
             }
 
         val state by viewModel.state.collectAsState()
