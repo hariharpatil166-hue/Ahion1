@@ -774,6 +774,7 @@ private fun ColumnScope.DisplayPage(
         RecommendationPrefs.ensureLoaded(recContext)
     }
     val libraryRecsEnabled by RecommendationPrefs.libraryRecommendationsEnabled.collectAsState()
+    val hideNsfwRecs by RecommendationPrefs.hideNsfwRecommendations.collectAsState()
     val disabledRecCategories by RecommendationPrefs.disabledCategoryIds.collectAsState()
     val isCurrentCategoryEnabled = category == null || category.id !in disabledRecCategories
 
@@ -808,6 +809,19 @@ private fun ColumnScope.DisplayPage(
                 },
             )
         }
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = TabbedDialogPaddings.Horizontal, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        FilterChip(
+            selected = hideNsfwRecs,
+            onClick = { RecommendationPrefs.setHideNsfwRecommendations(recContext, !hideNsfwRecs) },
+            label = { Text(if (hideNsfwRecs) "18+ Filter: ON (SFW)" else "18+ Filter: OFF") },
+        )
     }
 }
 

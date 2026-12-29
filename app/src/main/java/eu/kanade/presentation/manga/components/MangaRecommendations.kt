@@ -32,8 +32,10 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -59,7 +61,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
-import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.isNovelSource
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.model.SManga
@@ -77,15 +78,19 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import mihon.app.di.appGraph
 import mihon.domain.manga.model.toDomainManga
+import org.json.JSONArray
+import org.json.JSONObject
 import tachiyomi.domain.library.model.LibraryManga
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.MangaCover as MangaCoverModel
+import java.io.File
 import kotlin.math.roundToInt
 
 /**
- * SharedPreferences-backed settings for Home/Library recommendations:
- * - Global ON/OFF toggle for the entire library
+ * SharedPreferences-backed settings for recommendations:
+ * - Global ON/OFF toggle for library recommendations
  * - Per-category disable list
+ * - 18+ / NSFW filter (ON by default)
  * - Expand/collapse state of the Home carousel
  */
 object RecommendationPrefs {
@@ -93,6 +98,7 @@ object RecommendationPrefs {
     private const val KEY_HOME_EXPANDED = "home_recommendations_expanded"
     private const val KEY_LIBRARY_ENABLED = "library_recommendations_enabled"
     private const val KEY_DISABLED_CATEGORIES = "disabled_recommendation_categories"
+    private const val KEY_HIDE_NSFW = "hide_nsfw_recommendations"
 
     private var loaded = false
 
@@ -105,12 +111,16 @@ object RecommendationPrefs {
     private val _disabledCategoryIds = MutableStateFlow<Set<Long>>(emptySet())
     val disabledCategoryIds: StateFlow<Set<Long>> = _disabledCategoryIds.asStateFlow()
 
+    private val _hideNsfwRecommendations = MutableStateFlow(true)
+    val hideNsfwRecommendations: StateFlow<Boolean> = _hideNsfwRecommendations.asStateFlow()
+
     fun ensureLoaded(context: Context) {
         if (loaded) return
         loaded = true
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         _homeExpanded.value = prefs.getBoolean(KEY_HOME_EXPANDED, true)
         _libraryRecommendationsEnabled.value = prefs.getBoolean(KEY_LIBRARY_ENABLED, true)
+        _hideNsfwRecommendations.value = prefs.getBoolean(KEY_HIDE_NSFW, true)
         val rawSet = prefs.getStringSet(KEY_DISABLED_CATEGORIES, emptySet()).orEmpty()
         _disabledCategoryIds.value = rawSet.mapNotNull { it.toLongOrNull() }.toSet()
     }
@@ -136,6 +146,16 @@ object RecommendationPrefs {
             .apply()
     }
 
+    fun setHideNsfwRecommendations(context: Context, hide: Boolean) {
+        ensureLoaded(context)
+        _hideNsfwRecommendations.value = hide
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_HIDE_NSFW, hide)
+            .apply()
+    }
+
     fun setCategoryRecommendationsEnabled(context: Context, categoryId: Long, enabled: Boolean) {
         ensureLoaded(context)
         val updated = _disabledCategoryIds.value.toMutableSet()
@@ -150,6 +170,176 @@ object RecommendationPrefs {
             .edit()
             .putStringSet(KEY_DISABLED_CATEGORIES, updated.map { it.toString() }.toSet())
             .apply()
+    }
+}
+
+/**
+ * Filters out 18+ / NSFW sources and titles when the user enables the 18+ filter.
+ */
+object RecommendationNsfwFilter {
+
+    private val nsfwGenres = setOf(
+        "hentai",
+        "adult",
+        "erotica",
+        "smut",
+        "pornographic",
+        "pornhwa",
+        "18+",
+        "r18",
+        "r-18",
+        "nsfw",
+        "erotic",
+        "xxx",
+        "doujinshi",
+        "netorare",
+        "ntr",
+        "incest",
+        "ahegao",
+    )
+
+    private val nsfwSourceKeywords = listOf(
+        "hentai",
+        "nhentai",
+        "e-hentai",
+        "exhentai",
+        "hitomi",
+        "hanime",
+        "pornhwa",
+        "manytoon",
+        "hiperdex",
+        "toonily",
+        "18+",
+        "nsfw",
+        "adult",
+        "erotic",
+        "xxx",
+        "doujin",
+        "pururin",
+        "tsumino",
+        "luscious",
+        "fakku",
+        "imhentai",
+        "asmhentai",
+        "9hentai",
+        "3hentai",
+        "hentaifox",
+        "hentainexus",
+        "toomics",
+        "webtoon xyz",
+    )
+
+    private val nsfwTitleKeywords = listOf(
+        "[18+]",
+        "(18+)",
+        "18+",
+        "hentai",
+        "nsfw",
+        "r-18",
+        "r18",
+        "pornhwa",
+        "uncensored",
+        "milf",
+        "stepmom",
+        "step-mom",
+        "sex ",
+    )
+
+    fun isNsfwSourceName(sourceName: String?): Boolean {
+        val lower = sourceName?.trim()?.lowercase() ?: return false
+        return nsfwSourceKeywords.any { lower.contains(it) }
+    }
+
+    fun isNsfwManga(manga: Manga): Boolean {
+        val genres = manga.genre.orEmpty()
+        if (genres.any { g ->
+                val lower = g.trim().lowercase()
+                lower in nsfwGenres || nsfwGenres.any { lower.contains(it) }
+            }
+        ) {
+            return true
+        }
+        val titleLower = manga.title.lowercase()
+        return nsfwTitleKeywords.any { titleLower.contains(it) }
+    }
+
+    fun isNsfwSManga(sManga: SManga, sourceName: String? = null): Boolean {
+        if (isNsfwSourceName(sourceName)) return true
+        val rawGenre = sManga.genre.orEmpty().lowercase()
+        if (rawGenre.isNotBlank() && nsfwGenres.any { rawGenre.contains(it) }) {
+            return true
+        }
+        val titleLower = sManga.title.lowercase()
+        return nsfwTitleKeywords.any { titleLower.contains(it) }
+    }
+}
+
+/**
+ * Lightweight disk cache in [Context.getCacheDir] so Discover & Cinematic Hub recommendations
+ * render immediately on open while fresh data loads in the background.
+ */
+object RecommendationCache {
+
+    private fun cacheFile(context: Context, name: String): File {
+        val dir = File(context.cacheDir, "scorpion_recs_cache")
+        if (!dir.exists()) dir.mkdirs()
+        val safeName = name.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        return File(dir, "$safeName.json")
+    }
+
+    fun saveOnlineRecommendations(
+        context: Context,
+        key: String,
+        items: List<OnlineSourceRecommendation>,
+    ) {
+        runCatching {
+            val arr = JSONArray()
+            for (item in items) {
+                val obj = JSONObject().apply {
+                    put("sourceId", item.sourceId)
+                    put("sourceName", item.sourceName)
+                    put("isNovel", item.isNovel)
+                    put("url", item.sManga.url)
+                    put("title", item.sManga.title)
+                    put("thumbnailUrl", item.sManga.thumbnail_url ?: "")
+                    put("genre", item.sManga.genre ?: "")
+                }
+                arr.put(obj)
+            }
+            cacheFile(context, key).writeText(arr.toString())
+        }
+    }
+
+    fun loadOnlineRecommendations(
+        context: Context,
+        key: String,
+    ): List<OnlineSourceRecommendation> {
+        return runCatching {
+            val file = cacheFile(context, key)
+            if (!file.exists()) return emptyList()
+            val arr = JSONArray(file.readText())
+            buildList(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val sManga = SManga.create().apply {
+                        url = obj.optString("url", "")
+                        title = obj.optString("title", "")
+                        thumbnail_url = obj.optString("thumbnailUrl", "").ifBlank { null }
+                        genre = obj.optString("genre", "").ifBlank { null }
+                    }
+                    if (sManga.url.isNotBlank() && sManga.title.isNotBlank()) {
+                        add(
+                            OnlineSourceRecommendation(
+                                sourceId = obj.getLong("sourceId"),
+                                sourceName = obj.optString("sourceName", "Source"),
+                                isNovel = obj.optBoolean("isNovel", false),
+                                sManga = sManga,
+                            ),
+                        )
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
     }
 }
 
@@ -206,12 +396,10 @@ object MangaRecommendationEngine {
         return if (filtered.isNotEmpty()) filtered else map
     }
 
-    /**
-     * Recommends similar manga from [candidates] based on genre overlap with [target].
-     */
     fun recommendSimilarByGenre(
         target: Manga,
         candidates: List<Manga>,
+        hideNsfw: Boolean = true,
         limit: Int = 12,
     ): List<RecommendedManga> {
         val targetGenres = normalizeGenres(target.genre)
@@ -222,6 +410,7 @@ object MangaRecommendationEngine {
 
         return candidates.asSequence()
             .filter { it.id != target.id && it.isNovel == target.isNovel }
+            .filter { !hideNsfw || !RecommendationNsfwFilter.isNsfwManga(it) }
             .mapNotNull { candidate ->
                 val candGenres = normalizeGenres(candidate.genre)
                 if (candGenres.isEmpty()) return@mapNotNull null
@@ -256,24 +445,27 @@ object MangaRecommendationEngine {
             .toList()
     }
 
-    /**
-     * Builds Home Screen recommendations from the user's library based on their
-     * top-ranked and most recently read genres.
-     */
     fun recommendForHomeScreen(
         libraryManga: List<LibraryManga>,
         entryRanks: Map<Long, Int>,
         selectedGenre: String? = null,
+        hideNsfw: Boolean = true,
         limit: Int = 12,
     ): HomeRecommendationResult {
-        if (libraryManga.size < 2) {
+        val eligible = if (hideNsfw) {
+            libraryManga.filter { !RecommendationNsfwFilter.isNsfwManga(it.manga) }
+        } else {
+            libraryManga
+        }
+
+        if (eligible.size < 2) {
             return HomeRecommendationResult(emptyList(), emptyList())
         }
 
         val genreWeights = mutableMapOf<String, Double>()
         val displayNames = mutableMapOf<String, String>()
 
-        for (item in libraryManga) {
+        for (item in eligible) {
             val genres = normalizeGenres(item.manga.genre)
             if (genres.isEmpty()) continue
 
@@ -309,7 +501,7 @@ object MangaRecommendationEngine {
         val maxGenreWeight = genreWeights.values.maxOrNull()?.coerceAtLeast(1.0) ?: 1.0
         val selectedKey = selectedGenre?.trim()?.lowercase()
 
-        val scored = libraryManga.asSequence()
+        val scored = eligible.asSequence()
             .filter { it.unreadCount > 0 || it.totalChapters == 0L }
             .mapNotNull { item ->
                 val genres = normalizeGenres(item.manga.genre)
@@ -371,14 +563,16 @@ fun HomeRecommendationsSection(
     }
 
     val expanded by RecommendationPrefs.homeExpanded.collectAsState()
+    val hideNsfw by RecommendationPrefs.hideNsfwRecommendations.collectAsState()
     val entryRanks by FilteredLibraryStore.entryRanks.collectAsState()
     var selectedGenre by remember { mutableStateOf<String?>(null) }
 
-    val result = remember(libraryManga, entryRanks, selectedGenre) {
+    val result = remember(libraryManga, entryRanks, selectedGenre, hideNsfw) {
         MangaRecommendationEngine.recommendForHomeScreen(
             libraryManga = libraryManga,
             entryRanks = entryRanks,
             selectedGenre = selectedGenre,
+            hideNsfw = hideNsfw,
         )
     }
 
@@ -497,7 +691,8 @@ fun HomeRecommendationsSection(
 
 /**
  * Genre-based "Similar by Genre" recommendations shown on an individual Manga's details screen.
- * Fetches offline library matches AND online recommendations from ALL enabled sources.
+ * Fetches offline library matches AND online recommendations from ALL enabled sources,
+ * respecting the 18+ NSFW filter.
  */
 @Composable
 fun MangaSimilarRecommendationsSection(
@@ -508,6 +703,11 @@ fun MangaSimilarRecommendationsSection(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) {
+        RecommendationPrefs.ensureLoaded(context)
+    }
+
+    val hideNsfw by RecommendationPrefs.hideNsfwRecommendations.collectAsState()
     var recommendations by remember(manga.id) { mutableStateOf<List<RecommendedManga>>(emptyList()) }
     var onlineRecommendations by remember(manga.id) { mutableStateOf<List<OnlineSourceRecommendation>>(emptyList()) }
     var loadingOnline by remember(manga.id) { mutableStateOf(true) }
@@ -516,13 +716,14 @@ fun MangaSimilarRecommendationsSection(
         manga.genre?.firstOrNull { it.isNotBlank() }?.trim()
     }
 
-    LaunchedEffect(manga.id, manga.genre) {
+    LaunchedEffect(manga.id, manga.genre, hideNsfw) {
         val favorites = withContext(Dispatchers.IO) {
             runCatching { context.appGraph.getFavorites.await() }.getOrDefault(emptyList())
         }
         recommendations = MangaRecommendationEngine.recommendSimilarByGenre(
             target = manga,
             candidates = favorites,
+            hideNsfw = hideNsfw,
             limit = 12,
         )
 
@@ -537,6 +738,7 @@ fun MangaSimilarRecommendationsSection(
                 .filter { src ->
                     src.id.toString() !in disabledIds &&
                         src.isNovelSource() == manga.isNovel &&
+                        (!hideNsfw || !RecommendationNsfwFilter.isNsfwSourceName(src.name)) &&
                         (enabledLangs.isEmpty() || src.lang in enabledLangs || src.lang == "all")
                 }
                 .sortedByDescending { it.id == manga.source }
@@ -558,8 +760,10 @@ fun MangaSimilarRecommendationsSection(
                                 runCatching { src.getPopularManga(1).mangas }.getOrDefault(emptyList())
                             }
                             fetched
-                                .filter {
-                                    it.url != manga.url && !it.title.equals(manga.title, ignoreCase = true)
+                                .filter { sManga ->
+                                    sManga.url != manga.url &&
+                                        !sManga.title.equals(manga.title, ignoreCase = true) &&
+                                        (!hideNsfw || !RecommendationNsfwFilter.isNsfwSManga(sManga, src.name))
                                 }
                                 .take(5)
                                 .map { sManga ->
@@ -575,7 +779,6 @@ fun MangaSimilarRecommendationsSection(
                 }.awaitAll().flatten()
             }
 
-            // Deduplicate by title across sources so the user sees diverse titles
             val seenTitles = HashSet<String>()
             seenTitles.add(manga.title.trim().lowercase())
             perSourceResults.filter { rec ->
@@ -746,9 +949,9 @@ fun MangaSimilarRecommendationsSection(
 }
 
 /**
- * Ready-to-use tab content for the Home Cinematic Media Hub:
- * Shows online recommendations of NON-LIBRARY manga from all enabled sources
- * based on the user's top library genres.
+ * Home Cinematic Media Hub "Discover" tab:
+ * - Shows cached non-library recommendations immediately while fetching fresh ones in background
+ * - Compact fixed top bar with genre pills on the left and 18+ filter + refresh in the right corner
  */
 @Composable
 fun CinematicNonLibraryRecommendationsTab(
@@ -759,17 +962,23 @@ fun CinematicNonLibraryRecommendationsTab(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) {
+        RecommendationPrefs.ensureLoaded(context)
         FilteredLibraryStore.ensureLoaded(context)
     }
 
+    val hideNsfw by RecommendationPrefs.hideNsfwRecommendations.collectAsState()
     val entryRanks by FilteredLibraryStore.entryRanks.collectAsState()
-    val homeGenres = remember(libraryManga, entryRanks) {
-        MangaRecommendationEngine.recommendForHomeScreen(libraryManga, entryRanks).topGenres
+    val homeGenres = remember(libraryManga, entryRanks, hideNsfw) {
+        MangaRecommendationEngine.recommendForHomeScreen(
+            libraryManga = libraryManga,
+            entryRanks = entryRanks,
+            hideNsfw = hideNsfw,
+        ).topGenres
     }
 
     var selectedGenre by remember { mutableStateOf<String?>(null) }
     var refreshKey by remember { mutableIntStateOf(0) }
-    var isLoading by remember { mutableStateOf(true) }
+    var isRefreshingInBg by remember { mutableStateOf(false) }
     var items by remember { mutableStateOf<List<OnlineSourceRecommendation>>(emptyList()) }
 
     val libraryTitles = remember(libraryManga) {
@@ -779,10 +988,26 @@ fun CinematicNonLibraryRecommendationsTab(
         libraryManga.map { it.manga.url }.toSet()
     }
 
-    LaunchedEffect(selectedGenre, homeGenres, refreshKey) {
-        isLoading = true
+    LaunchedEffect(selectedGenre, homeGenres, hideNsfw, refreshKey) {
         val query = selectedGenre ?: homeGenres.firstOrNull().orEmpty()
-        items = withContext(Dispatchers.IO) {
+        val cacheKey = "cinematic_${if (hideNsfw) "sfw" else "all"}_${query.ifBlank { "popular" }.lowercase()}"
+
+        // 1. Immediately display cached data if available
+        val cached = withContext(Dispatchers.IO) {
+            RecommendationCache.loadOnlineRecommendations(context, cacheKey)
+                .filter { rec ->
+                    rec.sManga.url !in libraryUrls &&
+                        rec.sManga.title.trim().lowercase() !in libraryTitles &&
+                        (!hideNsfw || !RecommendationNsfwFilter.isNsfwSManga(rec.sManga, rec.sourceName))
+                }
+        }
+        if (cached.isNotEmpty()) {
+            items = cached
+        }
+
+        // 2. Fetch fresh recommendations in background and update cache
+        isRefreshingInBg = true
+        val fresh = withContext(Dispatchers.IO) {
             val graph = context.appGraph
             val disabledIds = graph.sourcePreferences.disabledSources.get()
             val enabledLangs = graph.sourcePreferences.enabledLanguages.get()
@@ -791,6 +1016,7 @@ fun CinematicNonLibraryRecommendationsTab(
                 .getOrDefault(emptyList())
                 .filter { src ->
                     src.id.toString() !in disabledIds &&
+                        (!hideNsfw || !RecommendationNsfwFilter.isNsfwSourceName(src.name)) &&
                         (enabledLangs.isEmpty() || src.lang in enabledLangs || src.lang == "all")
                 }
                 .take(8)
@@ -812,7 +1038,8 @@ fun CinematicNonLibraryRecommendationsTab(
                             list
                                 .filter { sManga ->
                                     sManga.url !in libraryUrls &&
-                                        sManga.title.trim().lowercase() !in libraryTitles
+                                        sManga.title.trim().lowercase() !in libraryTitles &&
+                                        (!hideNsfw || !RecommendationNsfwFilter.isNsfwSManga(sManga, src.name))
                                 }
                                 .take(6)
                                 .map { sManga ->
@@ -829,73 +1056,105 @@ fun CinematicNonLibraryRecommendationsTab(
             }
 
             val seenTitles = HashSet<String>()
-            fetched.filter { seenTitles.add(it.sManga.title.trim().lowercase()) }.take(36)
+            val deduped = fetched.filter { seenTitles.add(it.sManga.title.trim().lowercase()) }.take(36)
+            if (deduped.isNotEmpty()) {
+                RecommendationCache.saveOnlineRecommendations(context, cacheKey, deduped)
+            }
+            deduped
         }
-        isLoading = false
+
+        if (fresh.isNotEmpty()) {
+            items = fresh
+        }
+        isRefreshingInBg = false
     }
 
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val accent = if (isDark) Color(0xFF38BDF8) else MaterialTheme.colorScheme.primary
+    val topBarBg = if (isDark) Color(0xFF0D1017).copy(alpha = 0.94f) else MaterialTheme.colorScheme.surface
+    val borderColor = if (isDark) Color.White.copy(alpha = 0.08f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
 
     Column(modifier = modifier.fillMaxSize()) {
-        Row(
+        // Fixed compact top bar: genre pills on left, 18+ filter + refresh neatly in top-right corner
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+                .background(topBarBg),
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "New to Discover",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = "Non-library picks across all sources",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            IconButton(onClick = { refreshKey++ }) {
-                Icon(
-                    imageVector = Icons.Filled.Refresh,
-                    contentDescription = "Refresh",
-                    tint = accent,
-                )
-            }
-        }
-
-        if (homeGenres.isNotEmpty()) {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 12.dp),
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 8.dp, top = 4.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                item {
-                    GenreFilterPill(
-                        label = "Top Picks",
-                        selected = selectedGenre == null,
-                        accent = accent,
-                        onClick = { selectedGenre = null },
-                    )
+                LazyRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    item {
+                        GenreFilterPill(
+                            label = "Top Picks",
+                            selected = selectedGenre == null,
+                            accent = accent,
+                            onClick = { selectedGenre = null },
+                        )
+                    }
+                    items(homeGenres) { genre ->
+                        GenreFilterPill(
+                            label = genre,
+                            selected = selectedGenre.equals(genre, ignoreCase = true),
+                            accent = accent,
+                            onClick = {
+                                selectedGenre = if (selectedGenre.equals(genre, ignoreCase = true)) null else genre
+                            },
+                        )
+                    }
                 }
-                items(homeGenres) { genre ->
-                    GenreFilterPill(
-                        label = genre,
-                        selected = selectedGenre.equals(genre, ignoreCase = true),
-                        accent = accent,
-                        onClick = {
-                            selectedGenre = if (selectedGenre.equals(genre, ignoreCase = true)) null else genre
-                        },
-                    )
+
+                // Corner cluster: 18+ Filter + Refresh
+                NsfwFilterCornerPill(
+                    hideNsfw = hideNsfw,
+                    accent = accent,
+                    onClick = { RecommendationPrefs.setHideNsfwRecommendations(context, !hideNsfw) },
+                )
+
+                IconButton(
+                    onClick = { refreshKey++ },
+                    modifier = Modifier.size(32.dp),
+                ) {
+                    if (isRefreshingInBg && items.isNotEmpty()) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = accent,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.Refresh,
+                            contentDescription = "Refresh",
+                            tint = accent,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
             }
-            Spacer(modifier = Modifier.height(8.dp))
+
+            if (isRefreshingInBg && items.isNotEmpty()) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp),
+                    color = accent,
+                    trackColor = Color.Transparent,
+                )
+            } else {
+                HorizontalDivider(color = borderColor, thickness = 0.5.dp)
+            }
         }
 
         when {
-            isLoading && items.isEmpty() -> {
+            isRefreshingInBg && items.isEmpty() -> {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -926,7 +1185,7 @@ fun CinematicNonLibraryRecommendationsTab(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -958,6 +1217,35 @@ fun CinematicNonLibraryRecommendationsTab(
                 }
             }
         }
+    }
+}
+
+@Composable
+fun NsfwFilterCornerPill(
+    hideNsfw: Boolean,
+    accent: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val pillColor = if (hideNsfw) accent.copy(alpha = 0.18f) else Color(0xFFEF4444).copy(alpha = 0.22f)
+    val borderColor = if (hideNsfw) accent.copy(alpha = 0.55f) else Color(0xFFEF4444).copy(alpha = 0.65f)
+    val textColor = if (hideNsfw) accent else Color(0xFFFCA5A5)
+
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = pillColor,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .clickable(onClick = onClick),
+    ) {
+        Text(
+            text = if (hideNsfw) "SFW" else "18+",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            color = textColor,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+        )
     }
 }
 

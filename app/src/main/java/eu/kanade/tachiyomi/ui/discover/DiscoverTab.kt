@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -25,11 +26,13 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -54,10 +57,14 @@ import cafe.adriel.voyager.navigator.currentOrThrow
 import cafe.adriel.voyager.navigator.tab.TabOptions
 import coil3.compose.AsyncImage
 import eu.kanade.presentation.components.AppBar
+import eu.kanade.presentation.manga.components.NsfwFilterCornerPill
+import eu.kanade.presentation.manga.components.OnlineSourceRecommendation
+import eu.kanade.presentation.manga.components.RecommendationCache
+import eu.kanade.presentation.manga.components.RecommendationNsfwFilter
+import eu.kanade.presentation.manga.components.RecommendationPrefs
 import eu.kanade.presentation.util.Tab
 import eu.kanade.tachiyomi.source.isNovelSource
 import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.manga.MangaScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -71,8 +78,10 @@ import mihon.app.di.appGraph
 import mihon.domain.manga.model.toDomainManga
 import tachiyomi.presentation.core.components.material.Scaffold
 
-private data class SourcePopularSection(
-    val source: HttpSource,
+private data class DiscoverSourceGroup(
+    val sourceId: Long,
+    val sourceName: String,
+    val isNovel: Boolean,
     val mangas: List<SManga>,
 )
 
@@ -95,13 +104,39 @@ data object DiscoverTab : Tab {
         val navigator = LocalNavigator.currentOrThrow
         val scope = rememberCoroutineScope()
 
-        var refreshKey by remember { mutableIntStateOf(0) }
-        var isLoading by remember { mutableStateOf(true) }
-        var sections by remember { mutableStateOf<List<SourcePopularSection>>(emptyList()) }
+        LaunchedEffect(Unit) {
+            RecommendationPrefs.ensureLoaded(context)
+        }
 
-        LaunchedEffect(refreshKey) {
-            isLoading = true
-            sections = withContext(Dispatchers.IO) {
+        val hideNsfw by RecommendationPrefs.hideNsfwRecommendations.collectAsState()
+        var refreshKey by remember { mutableIntStateOf(0) }
+        var isRefreshingInBg by remember { mutableStateOf(false) }
+        var sections by remember { mutableStateOf<List<DiscoverSourceGroup>>(emptyList()) }
+
+        LaunchedEffect(hideNsfw, refreshKey) {
+            val cacheKey = if (hideNsfw) "discover_tab_sfw" else "discover_tab_all"
+
+            // 1. Show cached popular manga immediately
+            val cachedFlat = withContext(Dispatchers.IO) {
+                RecommendationCache.loadOnlineRecommendations(context, cacheKey)
+                    .filter { !hideNsfw || !RecommendationNsfwFilter.isNsfwSManga(it.sManga, it.sourceName) }
+            }
+            if (cachedFlat.isNotEmpty()) {
+                sections = cachedFlat
+                    .groupBy { it.sourceId }
+                    .map { (sourceId, list) ->
+                        DiscoverSourceGroup(
+                            sourceId = sourceId,
+                            sourceName = list.first().sourceName,
+                            isNovel = list.first().isNovel,
+                            mangas = list.map { it.sManga },
+                        )
+                    }
+            }
+
+            // 2. Refresh in background & update cache
+            isRefreshingInBg = true
+            val freshFlat = withContext(Dispatchers.IO) {
                 val graph = context.appGraph
                 val disabledIds = graph.sourcePreferences.disabledSources.get()
                 val enabledLangs = graph.sourcePreferences.enabledLanguages.get()
@@ -110,29 +145,52 @@ data object DiscoverTab : Tab {
                     .getOrDefault(emptyList())
                     .filter { src ->
                         src.id.toString() !in disabledIds &&
+                            (!hideNsfw || !RecommendationNsfwFilter.isNsfwSourceName(src.name)) &&
                             (enabledLangs.isEmpty() || src.lang in enabledLangs || src.lang == "all")
                     }
                     .take(10)
 
                 val semaphore = Semaphore(3)
-                coroutineScope {
+                val fetched = coroutineScope {
                     onlineSources.map { source ->
                         async {
                             semaphore.withPermit {
                                 val mangas = runCatching {
-                                    source.getPopularManga(1).mangas.take(15)
+                                    source.getPopularManga(1).mangas
+                                        .filter { !hideNsfw || !RecommendationNsfwFilter.isNsfwSManga(it, source.name) }
+                                        .take(15)
                                 }.getOrDefault(emptyList())
-                                if (mangas.isNotEmpty()) {
-                                    SourcePopularSection(source = source, mangas = mangas)
-                                } else {
-                                    null
+                                mangas.map { sManga ->
+                                    OnlineSourceRecommendation(
+                                        sourceId = source.id,
+                                        sourceName = source.name,
+                                        isNovel = source.isNovelSource(),
+                                        sManga = sManga,
+                                    )
                                 }
                             }
                         }
-                    }.awaitAll().filterNotNull()
+                    }.awaitAll().flatten()
                 }
+                if (fetched.isNotEmpty()) {
+                    RecommendationCache.saveOnlineRecommendations(context, cacheKey, fetched)
+                }
+                fetched
             }
-            isLoading = false
+
+            if (freshFlat.isNotEmpty()) {
+                sections = freshFlat
+                    .groupBy { it.sourceId }
+                    .map { (sourceId, list) ->
+                        DiscoverSourceGroup(
+                            sourceId = sourceId,
+                            sourceName = list.first().sourceName,
+                            isNovel = list.first().isNovel,
+                            mangas = list.map { it.sManga },
+                        )
+                    }
+            }
+            isRefreshingInBg = false
         }
 
         val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
@@ -142,22 +200,46 @@ data object DiscoverTab : Tab {
 
         Scaffold(
             topBar = {
-                AppBar(
-                    title = "Discover",
-                    subtitle = "Popular from your sources",
-                    actions = {
-                        IconButton(onClick = { refreshKey++ }) {
-                            Icon(
-                                imageVector = Icons.Filled.Refresh,
-                                contentDescription = "Refresh",
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    AppBar(
+                        title = "Discover",
+                        subtitle = "Popular from your sources",
+                        actions = {
+                            NsfwFilterCornerPill(
+                                hideNsfw = hideNsfw,
+                                accent = accent,
+                                onClick = { RecommendationPrefs.setHideNsfwRecommendations(context, !hideNsfw) },
                             )
-                        }
-                    },
-                )
+                            IconButton(onClick = { refreshKey++ }) {
+                                if (isRefreshingInBg && sections.isNotEmpty()) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = accent,
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Filled.Refresh,
+                                        contentDescription = "Refresh",
+                                    )
+                                }
+                            }
+                        },
+                    )
+                    if (isRefreshingInBg && sections.isNotEmpty()) {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(2.dp),
+                            color = accent,
+                            trackColor = Color.Transparent,
+                        )
+                    }
+                }
             },
         ) { contentPadding ->
             when {
-                isLoading && sections.isEmpty() -> {
+                isRefreshingInBg && sections.isEmpty() -> {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -205,7 +287,7 @@ data object DiscoverTab : Tab {
                     ) {
                         items(
                             items = sections,
-                            key = { "discover_src_${it.source.id}" },
+                            key = { "discover_src_${it.sourceId}" },
                         ) { section ->
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
@@ -218,36 +300,15 @@ data object DiscoverTab : Tab {
                                         .fillMaxWidth()
                                         .padding(vertical = 12.dp),
                                 ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 14.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                    ) {
-                                        Text(
-                                            text = section.source.name,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        Surface(
-                                            shape = RoundedCornerShape(50),
-                                            color = accent.copy(alpha = 0.16f),
-                                            border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
-                                        ) {
-                                            Text(
-                                                text = section.source.lang.uppercase(),
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = accent,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                            )
-                                        }
-                                    }
+                                    Text(
+                                        text = section.sourceName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 14.dp),
+                                    )
 
                                     Spacer(modifier = Modifier.height(10.dp))
 
@@ -257,7 +318,7 @@ data object DiscoverTab : Tab {
                                     ) {
                                         items(
                                             items = section.mangas,
-                                            key = { "${section.source.id}_${it.url}" },
+                                            key = { "${section.sourceId}_${it.url}" },
                                         ) { sManga ->
                                             DiscoverOnlineMangaCard(
                                                 sManga = sManga,
@@ -266,8 +327,8 @@ data object DiscoverTab : Tab {
                                                         val saved = withContext(Dispatchers.IO) {
                                                             runCatching {
                                                                 val domain = sManga.toDomainManga(
-                                                                    sourceId = section.source.id,
-                                                                    isNovel = section.source.isNovelSource(),
+                                                                    sourceId = section.sourceId,
+                                                                    isNovel = section.isNovel,
                                                                 )
                                                                 context.appGraph.networkToLocalManga(domain)
                                                             }.getOrNull()
