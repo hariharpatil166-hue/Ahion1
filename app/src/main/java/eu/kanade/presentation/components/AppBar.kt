@@ -1,10 +1,18 @@
 package eu.kanade.presentation.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -12,11 +20,13 @@ import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PlainTooltip
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TooltipAnchorPosition
@@ -37,12 +47,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -134,6 +146,20 @@ fun AppBar(
 
     scrollBehavior: TopAppBarScrollBehavior? = null,
 ) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val defaultBg = if (isDark) {
+        if (isActionMode) Color(0xFF141823) else Color(0xFF0D1017).copy(alpha = 0.96f)
+    } else {
+        MaterialTheme.colorScheme.surfaceColorAtElevation(
+            elevation = if (isActionMode) 3.dp else 0.dp,
+        )
+    }
+    val dividerColor = if (isDark) {
+        Color.White.copy(alpha = 0.08f)
+    } else {
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+    }
+
     Column(
         modifier = modifier,
     ) {
@@ -157,12 +183,14 @@ fun AppBar(
             title = titleContent,
             actions = actions,
             colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = backgroundColor ?: MaterialTheme.colorScheme.surfaceColorAtElevation(
-                    elevation = if (isActionMode) 3.dp else 0.dp,
-                ),
+                containerColor = backgroundColor ?: defaultBg,
+                scrolledContainerColor = backgroundColor ?: if (isDark) Color(0xFF111520) else defaultBg,
             ),
             scrollBehavior = scrollBehavior,
         )
+        if (backgroundColor != Color.Transparent) {
+            HorizontalDivider(color = dividerColor, thickness = 0.5.dp)
+        }
     }
 }
 
@@ -176,6 +204,7 @@ fun AppBarTitle(
         title?.let {
             Text(
                 text = it,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -313,6 +342,15 @@ fun SearchToolbar(
         }
     }
 
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val pillBg = if (isDark) Color(0xFF141823) else MaterialTheme.colorScheme.surfaceContainerHigh
+    val pillBorder = if (isDark) {
+        Color.White.copy(alpha = 0.12f)
+    } else {
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+    }
+    val accentBlue = if (isDark) Color(0xFF38BDF8) else MaterialTheme.colorScheme.primary
+
     AppBar(
         modifier = modifier,
         titleContent = {
@@ -330,45 +368,70 @@ fun SearchToolbar(
                 focusManager.moveFocus(FocusDirection.Next)
             }
 
-            BasicTextField(
-                state = searchFieldState,
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = pillBg,
+                border = BorderStroke(1.dp, pillBorder),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .focusRequester(focusRequester)
-                    .runOnEnterKeyPressed(action = searchAndClearFocus)
-                    .showSoftKeyboard(remember { searchQuery.isEmpty() })
-                    .clearFocusOnSoftKeyboardHide(),
-                textStyle = MaterialTheme.typography.titleMedium.copy(
-                    color = MaterialTheme.colorScheme.onBackground,
-                    fontWeight = FontWeight.Normal,
-                    fontSize = 18.sp,
-                ),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                onKeyboardAction = { searchAndClearFocus() },
-                lineLimits = TextFieldLineLimits.SingleLine,
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.onBackground),
-                interactionSource = interactionSource,
-                decorator = TextFieldDefaults.decorator(
-                    state = searchFieldState,
-                    enabled = true,
-                    lineLimits = TextFieldLineLimits.SingleLine,
-                    outputTransformation = null,
-                    interactionSource = interactionSource,
-                    placeholder = {
-                        Text(
-                            modifier = Modifier.secondaryItemAlpha(),
-                            text = (placeholderText ?: stringResource(MR.strings.action_search_hint)),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontSize = 18.sp,
+                    .padding(end = 6.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = MaterialSymbols.Rounded.Search,
+                        contentDescription = null,
+                        tint = accentBlue,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Box(modifier = Modifier.weight(1f)) {
+                        BasicTextField(
+                            state = searchFieldState,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(focusRequester)
+                                .runOnEnterKeyPressed(action = searchAndClearFocus)
+                                .showSoftKeyboard(remember { searchQuery.isEmpty() })
+                                .clearFocusOnSoftKeyboardHide(),
+                            textStyle = MaterialTheme.typography.titleMedium.copy(
+                                color = MaterialTheme.colorScheme.onBackground,
                                 fontWeight = FontWeight.Normal,
+                                fontSize = 16.sp,
+                            ),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            onKeyboardAction = { searchAndClearFocus() },
+                            lineLimits = TextFieldLineLimits.SingleLine,
+                            cursorBrush = SolidColor(accentBlue),
+                            interactionSource = interactionSource,
+                            decorator = TextFieldDefaults.decorator(
+                                state = searchFieldState,
+                                enabled = true,
+                                lineLimits = TextFieldLineLimits.SingleLine,
+                                outputTransformation = null,
+                                interactionSource = interactionSource,
+                                placeholder = {
+                                    Text(
+                                        modifier = Modifier.secondaryItemAlpha(),
+                                        text = (placeholderText ?: stringResource(MR.strings.action_search_hint)),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.Normal,
+                                        ),
+                                    )
+                                },
+                                container = {},
                             ),
                         )
-                    },
-                    container = {},
-                ),
-            )
+                    }
+                }
+            }
         },
         navigateUp = if (searchQuery == null) navigateUp else onClickCloseSearch,
         actions = {
