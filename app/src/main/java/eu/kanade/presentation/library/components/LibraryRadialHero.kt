@@ -7,9 +7,11 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,16 +23,20 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -40,6 +46,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
+import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import eu.kanade.tachiyomi.ui.library.LibraryItem
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -56,12 +63,13 @@ import kotlin.math.sin
  * SharedPreferences-backed settings for switching between:
  * - Radial Circle Hero UI (true)
  * - Previous Center-Featured Equally-Spaced Grid UI (false)
- * and customizing the Radial Circle size (70% .. 160%, default 125%).
+ * with per-category disable support and customizable circle size (70% .. 160%, default 125%).
  */
 object LibraryRadialPrefs {
     private const val PREFS_NAME = "library_radial_ui_prefs"
     private const val KEY_USE_RADIAL = "use_radial_circle_ui"
     private const val KEY_CIRCLE_SCALE = "radial_circle_scale_percent"
+    private const val KEY_DISABLED_CATEGORIES = "radial_disabled_categories"
 
     const val MIN_SCALE_PERCENT = 70
     const val MAX_SCALE_PERCENT = 160
@@ -75,6 +83,12 @@ object LibraryRadialPrefs {
     private val _circleScalePercent = MutableStateFlow(DEFAULT_SCALE_PERCENT)
     val circleScalePercent: StateFlow<Int> = _circleScalePercent.asStateFlow()
 
+    private val _disabledCategoryIds = MutableStateFlow<Set<Long>>(emptySet())
+    val disabledCategoryIds: StateFlow<Set<Long>> = _disabledCategoryIds.asStateFlow()
+
+    private val _activeCategoryId = MutableStateFlow<Long?>(null)
+    val activeCategoryId: StateFlow<Long?> = _activeCategoryId.asStateFlow()
+
     fun ensureLoaded(context: Context) {
         if (loaded) return
         loaded = true
@@ -83,6 +97,12 @@ object LibraryRadialPrefs {
         _circleScalePercent.value = prefs
             .getInt(KEY_CIRCLE_SCALE, DEFAULT_SCALE_PERCENT)
             .coerceIn(MIN_SCALE_PERCENT, MAX_SCALE_PERCENT)
+        val rawSet = prefs.getStringSet(KEY_DISABLED_CATEGORIES, emptySet()).orEmpty()
+        _disabledCategoryIds.value = rawSet.mapNotNull { it.toLongOrNull() }.toSet()
+    }
+
+    fun setActiveCategoryId(categoryId: Long?) {
+        _activeCategoryId.value = categoryId
     }
 
     fun setUseRadialCircleUi(context: Context, enabled: Boolean) {
@@ -92,6 +112,22 @@ object LibraryRadialPrefs {
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_USE_RADIAL, enabled)
+            .apply()
+    }
+
+    fun setCategoryRadialEnabled(context: Context, categoryId: Long, enabled: Boolean) {
+        ensureLoaded(context)
+        val updated = _disabledCategoryIds.value.toMutableSet()
+        if (enabled) {
+            updated.remove(categoryId)
+        } else {
+            updated.add(categoryId)
+        }
+        _disabledCategoryIds.value = updated
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putStringSet(KEY_DISABLED_CATEGORIES, updated.map { it.toString() }.toSet())
             .apply()
     }
 
@@ -154,9 +190,7 @@ internal fun splitForRadialHero(
 
 /**
  * Displays the highest-ranked manga in the center with surrounding mangas arranged in a circle.
- * [circleScalePercent] controls the overall size (70..160, default 125).
- * As [collapseProgress] moves from 0f (top) to 1f (scrolled down), the circle smoothly shrinks
- * inward and slides upward.
+ * Includes a compact Circle UI Switch in the top-right corner so it can be turned off directly.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -169,6 +203,7 @@ internal fun LibraryRadialHero(
     circleScalePercent: Int = LibraryRadialPrefs.DEFAULT_SCALE_PERCENT,
     onClick: (LibraryManga) -> Unit,
     onLongClick: (LibraryManga) -> Unit,
+    onDisableCircleUi: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val progress = collapseProgress.coerceIn(0f, 1f)
@@ -180,6 +215,10 @@ internal fun LibraryRadialHero(
     val slideUpPx = with(density) { (84.dp * progress).toPx() }
     val alpha = (1f - progress * 0.85f).coerceIn(0.15f, 1f)
 
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val accentBlue = if (isDark) Color(0xFF38BDF8) else MaterialTheme.colorScheme.primary
+    val pillBg = if (isDark) Color(0xCC141823) else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.9f)
+    val pillBorder = if (isDark) Color.White.copy(alpha = 0.12f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
     val ringColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.24f * (1f - progress * 0.5f))
     val glowColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
 
@@ -288,6 +327,42 @@ internal fun LibraryRadialHero(
                         textAlign = TextAlign.Center,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
                     )
+                }
+            }
+
+            // Quick Circle UI Switch tucked in top-right corner
+            if (onDisableCircleUi != null) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = pillBg,
+                    border = BorderStroke(1.dp, pillBorder),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 2.dp, end = 2.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 1.dp, bottom = 1.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "Circle",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = accentBlue,
+                        )
+                        Switch(
+                            checked = true,
+                            onCheckedChange = { checked ->
+                                if (!checked) onDisableCircleUi()
+                            },
+                            modifier = Modifier.scale(0.72f),
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color(0xFF0D1017),
+                                checkedTrackColor = accentBlue,
+                            ),
+                        )
+                    }
                 }
             }
         }

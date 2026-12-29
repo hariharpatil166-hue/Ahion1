@@ -95,6 +95,7 @@ fun LibraryContent(
         CategoryBackgroundStore.ensureLoaded(context)
         CategoryBarStyleStore.ensureLoaded(context)
         RecommendationPrefs.ensureLoaded(context)
+        LibraryRadialPrefs.ensureLoaded(context)
     }
 
     val globalPreset by LibraryUiPresetStore.globalPreset.collectAsState()
@@ -117,6 +118,9 @@ fun LibraryContent(
     var showCategoryBarDialog by remember { mutableStateOf(false) }
 
     val activeCategory = categories.getOrNull(pagerState.currentPage.coerceAtLeast(0))
+    LaunchedEffect(activeCategory?.id) {
+        LibraryRadialPrefs.setActiveCategoryId(activeCategory?.id)
+    }
     val activeCategoryManga = remember(activeCategory, categoryMangaProvider, getItemsForCategory) {
         if (activeCategory == null) {
             emptyList()

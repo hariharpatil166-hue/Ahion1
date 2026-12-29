@@ -50,9 +50,12 @@ internal fun LibraryCompactGrid(
     val coverBorderEffectsEnabled by LibraryUiExtrasStore.coverBorderEffectsEnabled.collectAsState()
     val useRadialCircleUi by LibraryRadialPrefs.useRadialCircleUi.collectAsState()
     val circleScalePercent by LibraryRadialPrefs.circleScalePercent.collectAsState()
+    val disabledRadialCategories by LibraryRadialPrefs.disabledCategoryIds.collectAsState()
+    val activeRadialCategoryId by LibraryRadialPrefs.activeCategoryId.collectAsState()
+    val radialEnabledHere = useRadialCircleUi && (activeRadialCategoryId == null || activeRadialCategoryId !in disabledRadialCategories)
 
     val gridState = rememberLazyGridState()
-    val showRadialHero = useRadialCircleUi && searchQuery.isNullOrEmpty() && items.size >= 2
+    val showRadialHero = radialEnabledHere && searchQuery.isNullOrEmpty() && items.size >= 2
     val radialSplit = remember(items, entryRanks, showRadialHero) {
         if (showRadialHero) {
             splitForRadialHero(items, entryRanks)
@@ -100,6 +103,14 @@ internal fun LibraryCompactGrid(
                     circleScalePercent = circleScalePercent,
                     onClick = onClick,
                     onLongClick = onLongClick,
+                    onDisableCircleUi = {
+                        val catId = activeRadialCategoryId
+                        if (catId != null) {
+                            LibraryRadialPrefs.setCategoryRadialEnabled(context, catId, false)
+                        } else {
+                            LibraryRadialPrefs.setUseRadialCircleUi(context, false)
+                        }
+                    },
                 )
             }
         }
