@@ -279,6 +279,99 @@ private fun ColumnScope.FilterPage(
     onToggleSortByRank: (() -> Unit)? = null,
     onToggleRankedOnly: (() -> Unit)? = null,
 ) {
+    val radialContext = LocalContext.current
+    LaunchedEffect(Unit) {
+        LibraryRadialPrefs.ensureLoaded(radialContext)
+    }
+    val useRadialCircleUi by LibraryRadialPrefs.useRadialCircleUi.collectAsState()
+    val circleScalePercent by LibraryRadialPrefs.circleScalePercent.collectAsState()
+    val disabledRadialCategories by LibraryRadialPrefs.disabledCategoryIds.collectAsState()
+    val isRadialEnabledForCategory = category == null || category.id !in disabledRadialCategories
+    val isDarkDialog = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val switchAccent = if (isDarkDialog) Color(0xFF38BDF8) else MaterialTheme.colorScheme.primary
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { LibraryRadialPrefs.setUseRadialCircleUi(radialContext, !useRadialCircleUi) }
+            .padding(horizontal = TabbedDialogPaddings.Horizontal, vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(
+                text = "Circular Manga UI",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = if (useRadialCircleUi) "Showing circular manga hero above grid" else "Off (using normal grid)",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(
+            checked = useRadialCircleUi,
+            onCheckedChange = { LibraryRadialPrefs.setUseRadialCircleUi(radialContext, it) },
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = if (isDarkDialog) Color(0xFF0D1017) else MaterialTheme.colorScheme.onPrimary,
+                checkedTrackColor = switchAccent,
+            ),
+        )
+    }
+
+    if (useRadialCircleUi && category != null) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable {
+                    LibraryRadialPrefs.setCategoryRadialEnabled(
+                        radialContext,
+                        category.id,
+                        !isRadialEnabledForCategory,
+                    )
+                }
+                .padding(horizontal = TabbedDialogPaddings.Horizontal, vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(
+                    text = "Circle in ${category.name}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = if (isRadialEnabledForCategory) "Enabled for this category" else "Off for this category",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(
+                checked = isRadialEnabledForCategory,
+                onCheckedChange = {
+                    LibraryRadialPrefs.setCategoryRadialEnabled(radialContext, category.id, it)
+                },
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = if (isDarkDialog) Color(0xFF0D1017) else MaterialTheme.colorScheme.onPrimary,
+                    checkedTrackColor = switchAccent,
+                ),
+            )
+        }
+    }
+
+    if (useRadialCircleUi) {
+        SliderItem(
+            value = circleScalePercent,
+            valueRange = LibraryRadialPrefs.MIN_SCALE_PERCENT..LibraryRadialPrefs.MAX_SCALE_PERCENT,
+            label = "Circle Size",
+            valueString = "$circleScalePercent%",
+            onChange = { LibraryRadialPrefs.setCircleScalePercent(radialContext, it) },
+            pillColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+        )
+    }
+
     val filterDownloaded by viewModel.libraryPreferences.filterDownloaded.collectAsState()
     val downloadedOnly by viewModel.preferences.downloadedOnly.collectAsState()
     val autoUpdateMangaRestrictions by viewModel.libraryPreferences.autoUpdateMangaRestrictions.collectAsState()
@@ -574,99 +667,6 @@ private fun ColumnScope.FilterPage(
                 },
             )
         }
-    }
-
-    val context = LocalContext.current
-    LaunchedEffect(Unit) {
-        LibraryRadialPrefs.ensureLoaded(context)
-    }
-    val useRadialCircleUi by LibraryRadialPrefs.useRadialCircleUi.collectAsState()
-    val circleScalePercent by LibraryRadialPrefs.circleScalePercent.collectAsState()
-    val disabledRadialCategories by LibraryRadialPrefs.disabledCategoryIds.collectAsState()
-    val isRadialEnabledForCategory = category == null || category.id !in disabledRadialCategories
-    val isDarkDialog = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val switchAccent = if (isDarkDialog) Color(0xFF38BDF8) else MaterialTheme.colorScheme.primary
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { LibraryRadialPrefs.setUseRadialCircleUi(context, !useRadialCircleUi) }
-            .padding(horizontal = TabbedDialogPaddings.Horizontal, vertical = 6.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(
-                text = "Radial Circle UI",
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
-            )
-            Text(
-                text = if (useRadialCircleUi) "Showing circle hero above grid" else "Using classic center-featured grid",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Switch(
-            checked = useRadialCircleUi,
-            onCheckedChange = { LibraryRadialPrefs.setUseRadialCircleUi(context, it) },
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = if (isDarkDialog) Color(0xFF0D1017) else MaterialTheme.colorScheme.onPrimary,
-                checkedTrackColor = switchAccent,
-            ),
-        )
-    }
-
-    if (useRadialCircleUi && category != null) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable {
-                    LibraryRadialPrefs.setCategoryRadialEnabled(
-                        context,
-                        category.id,
-                        !isRadialEnabledForCategory,
-                    )
-                }
-                .padding(horizontal = TabbedDialogPaddings.Horizontal, vertical = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                Text(
-                    text = "Circle in ${category.name}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = if (isRadialEnabledForCategory) "Enabled for this category" else "Hidden for this category",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Switch(
-                checked = isRadialEnabledForCategory,
-                onCheckedChange = {
-                    LibraryRadialPrefs.setCategoryRadialEnabled(context, category.id, it)
-                },
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = if (isDarkDialog) Color(0xFF0D1017) else MaterialTheme.colorScheme.onPrimary,
-                    checkedTrackColor = switchAccent,
-                ),
-            )
-        }
-    }
-
-    if (useRadialCircleUi) {
-        SliderItem(
-            value = circleScalePercent,
-            valueRange = LibraryRadialPrefs.MIN_SCALE_PERCENT..LibraryRadialPrefs.MAX_SCALE_PERCENT,
-            label = "Circle Size",
-            valueString = "$circleScalePercent%",
-            onChange = { LibraryRadialPrefs.setCircleScalePercent(context, it) },
-            pillColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-        )
     }
 }
 

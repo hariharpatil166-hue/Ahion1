@@ -63,8 +63,8 @@ internal fun LibraryCompactGrid(
             RadialLibrarySplit(null, emptyList(), items)
         }
     }
-    val gridItems = remember(radialSplit.remainingItems, columns, entryRanks, useRadialCircleUi) {
-        if (useRadialCircleUi) {
+    val gridItems = remember(radialSplit.remainingItems, columns, entryRanks, radialEnabledHere) {
+        if (radialEnabledHere) {
             radialSplit.remainingItems
         } else {
             arrangeCenterFeatured(radialSplit.remainingItems, columns, entryRanks)
