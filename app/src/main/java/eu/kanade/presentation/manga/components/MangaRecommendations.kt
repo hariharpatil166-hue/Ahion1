@@ -746,6 +746,7 @@ fun MangaSimilarRecommendationsSection(
     }
 
     val hideNsfw by RecommendationPrefs.hideNsfwRecommendations.collectAsState()
+    val selectedSourceIds by RecommendationPrefs.selectedSourceIds.collectAsState()
     var recommendations by remember(manga.id) { mutableStateOf<List<RecommendedManga>>(emptyList()) }
     var onlineRecommendations by remember(manga.id) { mutableStateOf<List<OnlineSourceRecommendation>>(emptyList()) }
     var loadingOnline by remember(manga.id) { mutableStateOf(true) }
