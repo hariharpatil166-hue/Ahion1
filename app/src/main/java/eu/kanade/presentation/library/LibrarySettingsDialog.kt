@@ -80,6 +80,7 @@ import eu.kanade.presentation.library.components.CategoryBackgroundPickerDialog
 import eu.kanade.presentation.library.components.LibraryQuickEffectsSection
 import eu.kanade.presentation.library.components.LibraryRadialPrefs
 import eu.kanade.presentation.manga.components.RecommendationPrefs
+import eu.kanade.presentation.manga.components.RecommendationSettingsDialog
 import eu.kanade.tachiyomi.ui.theme.LibraryUiPresetStore
 import tachiyomi.domain.library.model.LibraryManga
 import eu.kanade.tachiyomi.ui.library.LibrarySettingsViewModel
@@ -879,11 +880,23 @@ private fun ColumnScope.DisplayPage(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        var showRecSourcesDialog by remember { mutableStateOf(false) }
         FilterChip(
             selected = hideNsfwRecs,
             onClick = { RecommendationPrefs.setHideNsfwRecommendations(recContext, !hideNsfwRecs) },
             label = { Text(if (hideNsfwRecs) "18+ Filter: ON (SFW)" else "18+ Filter: OFF") },
         )
+        FilterChip(
+            selected = false,
+            onClick = { showRecSourcesDialog = true },
+            label = { Text("Rec Sources") },
+        )
+        if (showRecSourcesDialog) {
+            RecommendationSettingsDialog(
+                activeCategory = category,
+                onDismissRequest = { showRecSourcesDialog = false },
+            )
+        }
     }
 }
 

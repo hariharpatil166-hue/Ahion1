@@ -29,7 +29,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.TextButton
+import tachiyomi.domain.category.model.Category
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -99,6 +108,7 @@ object RecommendationPrefs {
     private const val KEY_LIBRARY_ENABLED = "library_recommendations_enabled"
     private const val KEY_DISABLED_CATEGORIES = "disabled_recommendation_categories"
     private const val KEY_HIDE_NSFW = "hide_nsfw_recommendations"
+    private const val KEY_SELECTED_SOURCES = "selected_recommendation_sources"
 
     private var loaded = false
 
@@ -114,6 +124,10 @@ object RecommendationPrefs {
     private val _hideNsfwRecommendations = MutableStateFlow(true)
     val hideNsfwRecommendations: StateFlow<Boolean> = _hideNsfwRecommendations.asStateFlow()
 
+    /** Empty set = all enabled online sources. Non-empty = only those selected source IDs. */
+    private val _selectedSourceIds = MutableStateFlow<Set<Long>>(emptySet())
+    val selectedSourceIds: StateFlow<Set<Long>> = _selectedSourceIds.asStateFlow()
+
     fun ensureLoaded(context: Context) {
         if (loaded) return
         loaded = true
@@ -123,6 +137,8 @@ object RecommendationPrefs {
         _hideNsfwRecommendations.value = prefs.getBoolean(KEY_HIDE_NSFW, true)
         val rawSet = prefs.getStringSet(KEY_DISABLED_CATEGORIES, emptySet()).orEmpty()
         _disabledCategoryIds.value = rawSet.mapNotNull { it.toLongOrNull() }.toSet()
+        val rawSources = prefs.getStringSet(KEY_SELECTED_SOURCES, emptySet()).orEmpty()
+        _selectedSourceIds.value = rawSources.mapNotNull { it.toLongOrNull() }.toSet()
     }
 
     fun toggleHomeExpanded(context: Context) {
@@ -154,6 +170,27 @@ object RecommendationPrefs {
             .edit()
             .putBoolean(KEY_HIDE_NSFW, hide)
             .apply()
+    }
+
+    fun setSelectedSourceIds(context: Context, sourceIds: Set<Long>) {
+        ensureLoaded(context)
+        _selectedSourceIds.value = sourceIds
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putStringSet(KEY_SELECTED_SOURCES, sourceIds.map { it.toString() }.toSet())
+            .apply()
+    }
+
+    fun toggleSourceSelected(context: Context, sourceId: Long) {
+        ensureLoaded(context)
+        val updated = _selectedSourceIds.value.toMutableSet()
+        if (sourceId in updated) {
+            updated.remove(sourceId)
+        } else {
+            updated.add(sourceId)
+        }
+        setSelectedSourceIds(context, updated)
     }
 
     fun setCategoryRecommendationsEnabled(context: Context, categoryId: Long, enabled: Boolean) {
@@ -564,6 +601,7 @@ fun HomeRecommendationsSection(
 
     val expanded by RecommendationPrefs.homeExpanded.collectAsState()
     val hideNsfw by RecommendationPrefs.hideNsfwRecommendations.collectAsState()
+    val selectedSourceIds by RecommendationPrefs.selectedSourceIds.collectAsState()
     val entryRanks by FilteredLibraryStore.entryRanks.collectAsState()
     var selectedGenre by remember { mutableStateOf<String?>(null) }
 
@@ -716,7 +754,7 @@ fun MangaSimilarRecommendationsSection(
         manga.genre?.firstOrNull { it.isNotBlank() }?.trim()
     }
 
-    LaunchedEffect(manga.id, manga.genre, hideNsfw) {
+    LaunchedEffect(manga.id, manga.genre, hideNsfw, selectedSourceIds) {
         val favorites = withContext(Dispatchers.IO) {
             runCatching { context.appGraph.getFavorites.await() }.getOrDefault(emptyList())
         }
@@ -737,6 +775,7 @@ fun MangaSimilarRecommendationsSection(
                 .getOrDefault(emptyList())
                 .filter { src ->
                     src.id.toString() !in disabledIds &&
+                        (selectedSourceIds.isEmpty() || src.id in selectedSourceIds) &&
                         src.isNovelSource() == manga.isNovel &&
                         (!hideNsfw || !RecommendationNsfwFilter.isNsfwSourceName(src.name)) &&
                         (enabledLangs.isEmpty() || src.lang in enabledLangs || src.lang == "all")
@@ -967,7 +1006,9 @@ fun CinematicNonLibraryRecommendationsTab(
     }
 
     val hideNsfw by RecommendationPrefs.hideNsfwRecommendations.collectAsState()
+    val selectedSourceIds by RecommendationPrefs.selectedSourceIds.collectAsState()
     val entryRanks by FilteredLibraryStore.entryRanks.collectAsState()
+    var showSettingsDialog by remember { mutableStateOf(false) }
     val homeGenres = remember(libraryManga, entryRanks, hideNsfw) {
         MangaRecommendationEngine.recommendForHomeScreen(
             libraryManga = libraryManga,
@@ -988,7 +1029,7 @@ fun CinematicNonLibraryRecommendationsTab(
         libraryManga.map { it.manga.url }.toSet()
     }
 
-    LaunchedEffect(selectedGenre, homeGenres, hideNsfw, refreshKey) {
+    LaunchedEffect(selectedGenre, homeGenres, hideNsfw, selectedSourceIds, refreshKey) {
         val query = selectedGenre ?: homeGenres.firstOrNull().orEmpty()
         val cacheKey = "cinematic_${if (hideNsfw) "sfw" else "all"}_${query.ifBlank { "popular" }.lowercase()}"
 
@@ -1016,6 +1057,7 @@ fun CinematicNonLibraryRecommendationsTab(
                 .getOrDefault(emptyList())
                 .filter { src ->
                     src.id.toString() !in disabledIds &&
+                        (selectedSourceIds.isEmpty() || src.id in selectedSourceIds) &&
                         (!hideNsfw || !RecommendationNsfwFilter.isNsfwSourceName(src.name)) &&
                         (enabledLangs.isEmpty() || src.lang in enabledLangs || src.lang == "all")
                 }
@@ -1074,6 +1116,13 @@ fun CinematicNonLibraryRecommendationsTab(
     val topBarBg = if (isDark) Color(0xFF0D1017).copy(alpha = 0.94f) else MaterialTheme.colorScheme.surface
     val borderColor = if (isDark) Color.White.copy(alpha = 0.08f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
 
+    if (showSettingsDialog) {
+        RecommendationSettingsDialog(
+            activeCategory = null,
+            onDismissRequest = { showSettingsDialog = false },
+        )
+    }
+
     Column(modifier = modifier.fillMaxSize()) {
         // Fixed compact top bar: genre pills on left, 18+ filter + refresh neatly in top-right corner
         Column(
@@ -1112,12 +1161,24 @@ fun CinematicNonLibraryRecommendationsTab(
                     }
                 }
 
-                // Corner cluster: 18+ Filter + Refresh
+                // Corner cluster: 18+ Filter + Settings + Refresh
                 NsfwFilterCornerPill(
                     hideNsfw = hideNsfw,
                     accent = accent,
                     onClick = { RecommendationPrefs.setHideNsfwRecommendations(context, !hideNsfw) },
                 )
+
+                IconButton(
+                    onClick = { showSettingsDialog = true },
+                    modifier = Modifier.size(30.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Settings,
+                        contentDescription = "Recommendation Settings",
+                        tint = accent,
+                        modifier = Modifier.size(17.dp),
+                    )
+                }
 
                 IconButton(
                     onClick = { refreshKey++ },
@@ -1430,4 +1491,399 @@ private fun RecommendationCoverCard(
             lineHeight = 14.sp,
         )
     }
+}
+
+
+/**
+ * Compact corner icon button placed in the top-right corner of each library category.
+ * Tapping it opens an Obsidian-styled Recommendations dialog with genre filters and a Settings button.
+ */
+@Composable
+fun CategoryRecommendationsCornerButton(
+    category: Category?,
+    libraryManga: List<LibraryManga>,
+    onClickManga: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    LaunchedEffect(Unit) {
+        RecommendationPrefs.ensureLoaded(context)
+        FilteredLibraryStore.ensureLoaded(context)
+    }
+
+    var showRecsDialog by remember { mutableStateOf(false) }
+    var showSettingsDialog by remember { mutableStateOf(false) }
+
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val accent = if (isDark) Color(0xFF38BDF8) else MaterialTheme.colorScheme.primary
+    val bgColor = if (isDark) Color(0xDD141823) else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f)
+    val borderColor = if (isDark) accent.copy(alpha = 0.55f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+
+    Surface(
+        shape = CircleShape,
+        color = bgColor,
+        border = BorderStroke(1.dp, borderColor),
+        shadowElevation = 6.dp,
+        modifier = modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .clickable { showRecsDialog = true },
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = Icons.Outlined.AutoAwesome,
+                contentDescription = "Recommendations",
+                tint = accent,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+
+    if (showRecsDialog) {
+        CategoryRecommendationsDialog(
+            category = category,
+            libraryManga = libraryManga,
+            onClickManga = { id ->
+                showRecsDialog = false
+                onClickManga(id)
+            },
+            onOpenSettings = {
+                showRecsDialog = false
+                showSettingsDialog = true
+            },
+            onDismissRequest = { showRecsDialog = false },
+        )
+    }
+
+    if (showSettingsDialog) {
+        RecommendationSettingsDialog(
+            activeCategory = category,
+            onDismissRequest = { showSettingsDialog = false },
+        )
+    }
+}
+
+@Composable
+private fun CategoryRecommendationsDialog(
+    category: Category?,
+    libraryManga: List<LibraryManga>,
+    onClickManga: (Long) -> Unit,
+    onOpenSettings: () -> Unit,
+    onDismissRequest: () -> Unit,
+) {
+    val context = LocalContext.current
+    val hideNsfw by RecommendationPrefs.hideNsfwRecommendations.collectAsState()
+    val entryRanks by FilteredLibraryStore.entryRanks.collectAsState()
+    var selectedGenre by remember { mutableStateOf<String?>(null) }
+
+    val result = remember(libraryManga, entryRanks, selectedGenre, hideNsfw) {
+        MangaRecommendationEngine.recommendForHomeScreen(
+            libraryManga = libraryManga,
+            entryRanks = entryRanks,
+            selectedGenre = selectedGenre,
+            hideNsfw = hideNsfw,
+            limit = 18,
+        )
+    }
+
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val accent = if (isDark) Color(0xFF38BDF8) else MaterialTheme.colorScheme.primary
+    val titleText = if (category != null && !category.isSystemCategory) {
+        "${category.name} Picks"
+    } else {
+        "Recommended for You"
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismissRequest,
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = titleText,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (result.topGenres.isNotEmpty()) {
+                        Text(
+                            text = "Based on ${result.topGenres.take(3).joinToString(" • ")}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                IconButton(onClick = onOpenSettings) {
+                    Icon(
+                        imageVector = Icons.Filled.Settings,
+                        contentDescription = "Recommendation Settings",
+                        tint = accent,
+                    )
+                }
+            }
+        },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (result.topGenres.isNotEmpty()) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        item {
+                            GenreFilterPill(
+                                label = "For You",
+                                selected = selectedGenre == null,
+                                accent = accent,
+                                onClick = { selectedGenre = null },
+                            )
+                        }
+                        items(result.topGenres) { genre ->
+                            GenreFilterPill(
+                                label = genre,
+                                selected = selectedGenre.equals(genre, ignoreCase = true),
+                                accent = accent,
+                                onClick = {
+                                    selectedGenre = if (selectedGenre.equals(genre, ignoreCase = true)) {
+                                        null
+                                    } else {
+                                        genre
+                                    }
+                                },
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+
+                if (result.items.isEmpty()) {
+                    Text(
+                        text = "No recommendations match the current filters in this category.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        items(
+                            items = result.items,
+                            key = { "cat_dlg_rec_${it.manga.id}" },
+                        ) { rec ->
+                            RecommendationCoverCard(
+                                rec = rec,
+                                accent = accent,
+                                onClick = { onClickManga(rec.manga.id) },
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismissRequest) {
+                Text("Close")
+            }
+        },
+    )
+}
+
+/**
+ * Full Recommendation Settings dialog:
+ * - Global ON/OFF switch
+ * - Per-category ON/OFF switch
+ * - 18+ / SFW filter switch
+ * - Source picker ("All Sources" or pick specific online sources)
+ */
+@Composable
+fun RecommendationSettingsDialog(
+    activeCategory: Category?,
+    onDismissRequest: () -> Unit,
+) {
+    val context = LocalContext.current
+    LaunchedEffect(Unit) {
+        RecommendationPrefs.ensureLoaded(context)
+    }
+
+    val libraryRecsEnabled by RecommendationPrefs.libraryRecommendationsEnabled.collectAsState()
+    val hideNsfw by RecommendationPrefs.hideNsfwRecommendations.collectAsState()
+    val disabledCategories by RecommendationPrefs.disabledCategoryIds.collectAsState()
+    val selectedSourceIds by RecommendationPrefs.selectedSourceIds.collectAsState()
+
+    val isCategoryEnabled = activeCategory == null || activeCategory.id !in disabledCategories
+
+    var availableSources by remember { mutableStateOf<List<Pair<Long, String>>>(emptyList()) }
+    LaunchedEffect(Unit) {
+        availableSources = withContext(Dispatchers.IO) {
+            val graph = context.appGraph
+            val disabledIds = graph.sourcePreferences.disabledSources.get()
+            runCatching { graph.sourceManager.getOnlineSources() }
+                .getOrDefault(emptyList())
+                .filter { it.id.toString() !in disabledIds }
+                .sortedBy { it.name.lowercase() }
+                .map { it.id to "${it.name} (${it.lang.uppercase()})" }
+        }
+    }
+
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val accent = if (isDark) Color(0xFF38BDF8) else MaterialTheme.colorScheme.primary
+
+    AlertDialog(
+        onDismissRequest = onDismissRequest,
+        title = {
+            Text(
+                text = "Recommendation Settings",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { RecommendationPrefs.setLibraryRecommendationsEnabled(context, !libraryRecsEnabled) },
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Library Recommendations", style = MaterialTheme.typography.bodyMedium)
+                    Switch(
+                        checked = libraryRecsEnabled,
+                        onCheckedChange = { RecommendationPrefs.setLibraryRecommendationsEnabled(context, it) },
+                        colors = SwitchDefaults.colors(checkedTrackColor = accent),
+                    )
+                }
+
+                if (activeCategory != null && libraryRecsEnabled) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                RecommendationPrefs.setCategoryRecommendationsEnabled(
+                                    context,
+                                    activeCategory.id,
+                                    !isCategoryEnabled,
+                                )
+                            },
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Show in ${activeCategory.name}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Switch(
+                            checked = isCategoryEnabled,
+                            onCheckedChange = {
+                                RecommendationPrefs.setCategoryRecommendationsEnabled(context, activeCategory.id, it)
+                            },
+                            colors = SwitchDefaults.colors(checkedTrackColor = accent),
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { RecommendationPrefs.setHideNsfwRecommendations(context, !hideNsfw) },
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Hide 18+ / NSFW", style = MaterialTheme.typography.bodyMedium)
+                    Switch(
+                        checked = hideNsfw,
+                        onCheckedChange = { RecommendationPrefs.setHideNsfwRecommendations(context, it) },
+                        colors = SwitchDefaults.colors(checkedTrackColor = accent),
+                    )
+                }
+
+                HorizontalDivider()
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Online Sources",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = accent,
+                    )
+                    TextButton(
+                        onClick = { RecommendationPrefs.setSelectedSourceIds(context, emptySet()) },
+                    ) {
+                        Text(if (selectedSourceIds.isEmpty()) "All Active" else "Reset to All")
+                    }
+                }
+
+                if (availableSources.isEmpty()) {
+                    Text(
+                        text = "No online sources installed.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    androidx.compose.foundation.lazy.LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(180.dp),
+                    ) {
+                        items(
+                            items = availableSources,
+                            key = { "rec_src_${it.first}" },
+                        ) { (srcId, srcLabel) ->
+                            val isChecked = selectedSourceIds.isEmpty() || srcId in selectedSourceIds
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        if (selectedSourceIds.isEmpty()) {
+                                            RecommendationPrefs.setSelectedSourceIds(context, setOf(srcId))
+                                        } else {
+                                            RecommendationPrefs.toggleSourceSelected(context, srcId)
+                                        }
+                                    }
+                                    .padding(vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Checkbox(
+                                    checked = isChecked,
+                                    onCheckedChange = {
+                                        if (selectedSourceIds.isEmpty()) {
+                                            RecommendationPrefs.setSelectedSourceIds(context, setOf(srcId))
+                                        } else {
+                                            RecommendationPrefs.toggleSourceSelected(context, srcId)
+                                        }
+                                    },
+                                )
+                                Text(
+                                    text = srcLabel,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismissRequest) {
+                Text("Done")
+            }
+        },
+    )
 }

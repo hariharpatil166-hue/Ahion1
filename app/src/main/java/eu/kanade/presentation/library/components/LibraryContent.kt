@@ -33,7 +33,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
 import eu.kanade.core.preference.PreferenceMutableState
-import eu.kanade.presentation.manga.components.HomeRecommendationsSection
+import androidx.compose.ui.Alignment
+import eu.kanade.presentation.manga.components.CategoryRecommendationsCornerButton
 import eu.kanade.presentation.manga.components.RecommendationPrefs
 import eu.kanade.tachiyomi.ui.library.LibraryItem
 import eu.kanade.tachiyomi.ui.theme.CategoryBackgroundStore
@@ -322,14 +323,6 @@ fun LibraryContent(
                     )
                 }
 
-                val showRecsHere = libraryRecsEnabled && (activeCategory == null || activeCategory.id !in disabledRecCategories)
-                if (showRecsHere && searchQuery.isNullOrEmpty() && selection.isEmpty() && activeCategoryManga.size >= 2) {
-                    HomeRecommendationsSection(
-                        libraryManga = activeCategoryManga,
-                        onClickManga = onClickManga,
-                    )
-                }
-
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -374,6 +367,18 @@ fun LibraryContent(
                             titleMaxLines = spec.overrideTitleMaxLines ?: titleMaxLines,
                             showUrlInList = spec.overrideShowUrlInList ?: showUrlInList,
                             paging = paging,
+                        )
+                    }
+
+                    val showRecsHere = libraryRecsEnabled && (activeCategory == null || activeCategory.id !in disabledRecCategories)
+                    if (showRecsHere && searchQuery.isNullOrEmpty() && selection.isEmpty() && activeCategoryManga.size >= 2) {
+                        CategoryRecommendationsCornerButton(
+                            category = activeCategory,
+                            libraryManga = activeCategoryManga,
+                            onClickManga = onClickManga,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 8.dp, end = 10.dp),
                         )
                     }
                 }

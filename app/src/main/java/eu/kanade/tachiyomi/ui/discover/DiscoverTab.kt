@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -62,6 +63,7 @@ import eu.kanade.presentation.manga.components.OnlineSourceRecommendation
 import eu.kanade.presentation.manga.components.RecommendationCache
 import eu.kanade.presentation.manga.components.RecommendationNsfwFilter
 import eu.kanade.presentation.manga.components.RecommendationPrefs
+import eu.kanade.presentation.manga.components.RecommendationSettingsDialog
 import eu.kanade.presentation.util.Tab
 import eu.kanade.tachiyomi.source.isNovelSource
 import eu.kanade.tachiyomi.source.model.SManga
@@ -109,11 +111,13 @@ data object DiscoverTab : Tab {
         }
 
         val hideNsfw by RecommendationPrefs.hideNsfwRecommendations.collectAsState()
+        val selectedSourceIds by RecommendationPrefs.selectedSourceIds.collectAsState()
+        var showSettingsDialog by remember { mutableStateOf(false) }
         var refreshKey by remember { mutableIntStateOf(0) }
         var isRefreshingInBg by remember { mutableStateOf(false) }
         var sections by remember { mutableStateOf<List<DiscoverSourceGroup>>(emptyList()) }
 
-        LaunchedEffect(hideNsfw, refreshKey) {
+        LaunchedEffect(hideNsfw, selectedSourceIds, refreshKey) {
             val cacheKey = if (hideNsfw) "discover_tab_sfw" else "discover_tab_all"
 
             // 1. Show cached popular manga immediately
@@ -145,6 +149,7 @@ data object DiscoverTab : Tab {
                     .getOrDefault(emptyList())
                     .filter { src ->
                         src.id.toString() !in disabledIds &&
+                            (selectedSourceIds.isEmpty() || src.id in selectedSourceIds) &&
                             (!hideNsfw || !RecommendationNsfwFilter.isNsfwSourceName(src.name)) &&
                             (enabledLangs.isEmpty() || src.lang in enabledLangs || src.lang == "all")
                     }
@@ -198,6 +203,13 @@ data object DiscoverTab : Tab {
         val cardBg = if (isDark) Color(0xFF141823).copy(alpha = 0.85f) else MaterialTheme.colorScheme.surfaceContainerLow
         val cardBorder = if (isDark) Color.White.copy(alpha = 0.09f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
 
+        if (showSettingsDialog) {
+            RecommendationSettingsDialog(
+                activeCategory = null,
+                onDismissRequest = { showSettingsDialog = false },
+            )
+        }
+
         Scaffold(
             topBar = {
                 Column(modifier = Modifier.fillMaxWidth()) {
@@ -210,6 +222,12 @@ data object DiscoverTab : Tab {
                                 accent = accent,
                                 onClick = { RecommendationPrefs.setHideNsfwRecommendations(context, !hideNsfw) },
                             )
+                            IconButton(onClick = { showSettingsDialog = true }) {
+                                Icon(
+                                    imageVector = Icons.Filled.Settings,
+                                    contentDescription = "Recommendation Settings",
+                                )
+                            }
                             IconButton(onClick = { refreshKey++ }) {
                                 if (isRefreshingInBg && sections.isNotEmpty()) {
                                     CircularProgressIndicator(
