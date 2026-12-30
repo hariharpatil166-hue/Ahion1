@@ -699,12 +699,6 @@ fun HomeRecommendationsSection(
     val expanded by RecommendationPrefs.homeExpanded.collectAsState()
     val hideNsfw by RecommendationPrefs.hideNsfwRecommendations.collectAsState()
     val minChapters by RecommendationPrefs.minChaptersFilter.collectAsState()
-    val selectedSourceIds by RecommendationPrefs.selectedSourceIds.collectAsState()
-    val excludedSourceIds by RecommendationPrefs.excludedSourceIds.collectAsState()
-    val sourceFilterMode by RecommendationPrefs.sourceFilterMode.collectAsState()
-    val minChapters by RecommendationPrefs.minChaptersFilter.collectAsState()
-    val minChapters by RecommendationPrefs.minChaptersFilter.collectAsState()
-    val chapterCache by ChapterCountCache.entries.collectAsState()
     val entryRanks by FilteredLibraryStore.entryRanks.collectAsState()
     var selectedGenre by remember { mutableStateOf<String?>(null) }
 
@@ -1133,6 +1127,10 @@ fun CinematicNonLibraryRecommendationsTab(
 
     val hideNsfw by RecommendationPrefs.hideNsfwRecommendations.collectAsState()
     val selectedSourceIds by RecommendationPrefs.selectedSourceIds.collectAsState()
+    val excludedSourceIds by RecommendationPrefs.excludedSourceIds.collectAsState()
+    val sourceFilterMode by RecommendationPrefs.sourceFilterMode.collectAsState()
+    val minChapters by RecommendationPrefs.minChaptersFilter.collectAsState()
+    val chapterCache by ChapterCountCache.entries.collectAsState()
     val entryRanks by FilteredLibraryStore.entryRanks.collectAsState()
     var showSettingsDialog by remember { mutableStateOf(false) }
     val homeGenres = remember(libraryManga, entryRanks, hideNsfw) {
@@ -1883,6 +1881,7 @@ fun RecommendationSettingsDialog(
     val selectedSourceIds by RecommendationPrefs.selectedSourceIds.collectAsState()
     val excludedSourceIds by RecommendationPrefs.excludedSourceIds.collectAsState()
     val sourceFilterMode by RecommendationPrefs.sourceFilterMode.collectAsState()
+    val minChapters by RecommendationPrefs.minChaptersFilter.collectAsState()
 
     val isCategoryEnabled = activeCategory == null || activeCategory.id !in disabledCategories
 
