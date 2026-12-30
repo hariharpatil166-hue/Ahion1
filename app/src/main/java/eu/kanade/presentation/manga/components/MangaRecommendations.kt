@@ -102,6 +102,11 @@ import kotlin.math.roundToInt
  * - 18+ / NSFW filter (ON by default)
  * - Expand/collapse state of the Home carousel
  */
+enum class SourceFilterMode {
+    INCLUDE,
+    EXCLUDE,
+}
+
 object RecommendationPrefs {
     private const val PREFS_NAME = "manga_recommendations_prefs"
     private const val KEY_HOME_EXPANDED = "home_recommendations_expanded"
@@ -109,6 +114,8 @@ object RecommendationPrefs {
     private const val KEY_DISABLED_CATEGORIES = "disabled_recommendation_categories"
     private const val KEY_HIDE_NSFW = "hide_nsfw_recommendations"
     private const val KEY_SELECTED_SOURCES = "selected_recommendation_sources"
+    private const val KEY_EXCLUDED_SOURCES = "excluded_recommendation_sources"
+    private const val KEY_SOURCE_FILTER_MODE = "recommendation_source_filter_mode"
 
     private var loaded = false
 
@@ -124,9 +131,16 @@ object RecommendationPrefs {
     private val _hideNsfwRecommendations = MutableStateFlow(true)
     val hideNsfwRecommendations: StateFlow<Boolean> = _hideNsfwRecommendations.asStateFlow()
 
-    /** Empty set = all enabled online sources. Non-empty = only those selected source IDs. */
+    /** Empty set = all enabled online sources (in INCLUDE mode). Non-empty = only those selected source IDs. */
     private val _selectedSourceIds = MutableStateFlow<Set<Long>>(emptySet())
     val selectedSourceIds: StateFlow<Set<Long>> = _selectedSourceIds.asStateFlow()
+
+    /** Sources explicitly hidden/excluded in EXCLUDE mode. */
+    private val _excludedSourceIds = MutableStateFlow<Set<Long>>(emptySet())
+    val excludedSourceIds: StateFlow<Set<Long>> = _excludedSourceIds.asStateFlow()
+
+    private val _sourceFilterMode = MutableStateFlow(SourceFilterMode.EXCLUDE)
+    val sourceFilterMode: StateFlow<SourceFilterMode> = _sourceFilterMode.asStateFlow()
 
     fun ensureLoaded(context: Context) {
         if (loaded) return
@@ -139,6 +153,14 @@ object RecommendationPrefs {
         _disabledCategoryIds.value = rawSet.mapNotNull { it.toLongOrNull() }.toSet()
         val rawSources = prefs.getStringSet(KEY_SELECTED_SOURCES, emptySet()).orEmpty()
         _selectedSourceIds.value = rawSources.mapNotNull { it.toLongOrNull() }.toSet()
+        val rawExcluded = prefs.getStringSet(KEY_EXCLUDED_SOURCES, emptySet()).orEmpty()
+        _excludedSourceIds.value = rawExcluded.mapNotNull { it.toLongOrNull() }.toSet()
+        val savedMode = prefs.getString(KEY_SOURCE_FILTER_MODE, null)
+        _sourceFilterMode.value = when (savedMode) {
+            SourceFilterMode.INCLUDE.name -> SourceFilterMode.INCLUDE
+            SourceFilterMode.EXCLUDE.name -> SourceFilterMode.EXCLUDE
+            else -> if (_selectedSourceIds.value.isNotEmpty()) SourceFilterMode.INCLUDE else SourceFilterMode.EXCLUDE
+        }
     }
 
     fun toggleHomeExpanded(context: Context) {
@@ -191,6 +213,60 @@ object RecommendationPrefs {
             updated.add(sourceId)
         }
         setSelectedSourceIds(context, updated)
+    }
+
+    fun setExcludedSourceIds(context: Context, sourceIds: Set<Long>) {
+        ensureLoaded(context)
+        _excludedSourceIds.value = sourceIds
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putStringSet(KEY_EXCLUDED_SOURCES, sourceIds.map { it.toString() }.toSet())
+            .apply()
+    }
+
+    fun toggleSourceExcluded(context: Context, sourceId: Long) {
+        ensureLoaded(context)
+        val updated = _excludedSourceIds.value.toMutableSet()
+        if (sourceId in updated) {
+            updated.remove(sourceId)
+        } else {
+            updated.add(sourceId)
+        }
+        setExcludedSourceIds(context, updated)
+    }
+
+    fun setSourceFilterMode(context: Context, mode: SourceFilterMode) {
+        ensureLoaded(context)
+        _sourceFilterMode.value = mode
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_SOURCE_FILTER_MODE, mode.name)
+            .apply()
+    }
+
+    fun isSourceAllowed(
+        sourceId: Long,
+        mode: SourceFilterMode = _sourceFilterMode.value,
+        included: Set<Long> = _selectedSourceIds.value,
+        excluded: Set<Long> = _excludedSourceIds.value,
+    ): Boolean {
+        return when (mode) {
+            SourceFilterMode.INCLUDE -> included.isEmpty() || sourceId in included
+            SourceFilterMode.EXCLUDE -> sourceId !in excluded
+        }
+    }
+
+    fun sourceFilterCacheTag(
+        mode: SourceFilterMode = _sourceFilterMode.value,
+        included: Set<Long> = _selectedSourceIds.value,
+        excluded: Set<Long> = _excludedSourceIds.value,
+    ): String {
+        val activeSet = if (mode == SourceFilterMode.INCLUDE) included else excluded
+        if (activeSet.isEmpty()) return "all"
+        val hash = activeSet.sorted().joinToString(",").hashCode().toUInt().toString(16)
+        return "${mode.name.lowercase()}_$hash"
     }
 
     fun setCategoryRecommendationsEnabled(context: Context, categoryId: Long, enabled: Boolean) {
@@ -602,6 +678,8 @@ fun HomeRecommendationsSection(
     val expanded by RecommendationPrefs.homeExpanded.collectAsState()
     val hideNsfw by RecommendationPrefs.hideNsfwRecommendations.collectAsState()
     val selectedSourceIds by RecommendationPrefs.selectedSourceIds.collectAsState()
+    val excludedSourceIds by RecommendationPrefs.excludedSourceIds.collectAsState()
+    val sourceFilterMode by RecommendationPrefs.sourceFilterMode.collectAsState()
     val entryRanks by FilteredLibraryStore.entryRanks.collectAsState()
     var selectedGenre by remember { mutableStateOf<String?>(null) }
 
@@ -747,6 +825,8 @@ fun MangaSimilarRecommendationsSection(
 
     val hideNsfw by RecommendationPrefs.hideNsfwRecommendations.collectAsState()
     val selectedSourceIds by RecommendationPrefs.selectedSourceIds.collectAsState()
+    val excludedSourceIds by RecommendationPrefs.excludedSourceIds.collectAsState()
+    val sourceFilterMode by RecommendationPrefs.sourceFilterMode.collectAsState()
     var recommendations by remember(manga.id) { mutableStateOf<List<RecommendedManga>>(emptyList()) }
     var onlineRecommendations by remember(manga.id) { mutableStateOf<List<OnlineSourceRecommendation>>(emptyList()) }
     var loadingOnline by remember(manga.id) { mutableStateOf(true) }
@@ -755,7 +835,7 @@ fun MangaSimilarRecommendationsSection(
         manga.genre?.firstOrNull { it.isNotBlank() }?.trim()
     }
 
-    LaunchedEffect(manga.id, manga.genre, hideNsfw, selectedSourceIds) {
+    LaunchedEffect(manga.id, manga.genre, hideNsfw, sourceFilterMode, selectedSourceIds, excludedSourceIds) {
         val favorites = withContext(Dispatchers.IO) {
             runCatching { context.appGraph.getFavorites.await() }.getOrDefault(emptyList())
         }
@@ -776,7 +856,7 @@ fun MangaSimilarRecommendationsSection(
                 .getOrDefault(emptyList())
                 .filter { src ->
                     src.id.toString() !in disabledIds &&
-                        (selectedSourceIds.isEmpty() || src.id in selectedSourceIds) &&
+                        RecommendationPrefs.isSourceAllowed(src.id, sourceFilterMode, selectedSourceIds, excludedSourceIds) &&
                         src.isNovelSource() == manga.isNovel &&
                         (!hideNsfw || !RecommendationNsfwFilter.isNsfwSourceName(src.name)) &&
                         (enabledLangs.isEmpty() || src.lang in enabledLangs || src.lang == "all")
@@ -1030,9 +1110,10 @@ fun CinematicNonLibraryRecommendationsTab(
         libraryManga.map { it.manga.url }.toSet()
     }
 
-    LaunchedEffect(selectedGenre, homeGenres, hideNsfw, selectedSourceIds, refreshKey) {
+    LaunchedEffect(selectedGenre, homeGenres, hideNsfw, sourceFilterMode, selectedSourceIds, excludedSourceIds, refreshKey) {
         val query = selectedGenre ?: homeGenres.firstOrNull().orEmpty()
-        val cacheKey = "cinematic_${if (hideNsfw) "sfw" else "all"}_${query.ifBlank { "popular" }.lowercase()}"
+        val srcTag = RecommendationPrefs.sourceFilterCacheTag(sourceFilterMode, selectedSourceIds, excludedSourceIds)
+        val cacheKey = "cinematic_${if (hideNsfw) "sfw" else "all"}_${srcTag}_${query.ifBlank { "popular" }.lowercase()}"
 
         // 1. Immediately display cached data if available
         val cached = withContext(Dispatchers.IO) {
@@ -1040,6 +1121,7 @@ fun CinematicNonLibraryRecommendationsTab(
                 .filter { rec ->
                     rec.sManga.url !in libraryUrls &&
                         rec.sManga.title.trim().lowercase() !in libraryTitles &&
+                        RecommendationPrefs.isSourceAllowed(rec.sourceId, sourceFilterMode, selectedSourceIds, excludedSourceIds) &&
                         (!hideNsfw || !RecommendationNsfwFilter.isNsfwSManga(rec.sManga, rec.sourceName))
                 }
         }
@@ -1058,7 +1140,7 @@ fun CinematicNonLibraryRecommendationsTab(
                 .getOrDefault(emptyList())
                 .filter { src ->
                     src.id.toString() !in disabledIds &&
-                        (selectedSourceIds.isEmpty() || src.id in selectedSourceIds) &&
+                        RecommendationPrefs.isSourceAllowed(src.id, sourceFilterMode, selectedSourceIds, excludedSourceIds) &&
                         (!hideNsfw || !RecommendationNsfwFilter.isNsfwSourceName(src.name)) &&
                         (enabledLangs.isEmpty() || src.lang in enabledLangs || src.lang == "all")
                 }
@@ -1715,6 +1797,8 @@ fun RecommendationSettingsDialog(
     val hideNsfw by RecommendationPrefs.hideNsfwRecommendations.collectAsState()
     val disabledCategories by RecommendationPrefs.disabledCategoryIds.collectAsState()
     val selectedSourceIds by RecommendationPrefs.selectedSourceIds.collectAsState()
+    val excludedSourceIds by RecommendationPrefs.excludedSourceIds.collectAsState()
+    val sourceFilterMode by RecommendationPrefs.sourceFilterMode.collectAsState()
 
     val isCategoryEnabled = activeCategory == null || activeCategory.id !in disabledCategories
 
@@ -1811,23 +1895,64 @@ fun RecommendationSettingsDialog(
 
                 HorizontalDivider()
 
+                val activeSet = if (sourceFilterMode == SourceFilterMode.INCLUDE) selectedSourceIds else excludedSourceIds
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Online Sources",
+                        text = if (sourceFilterMode == SourceFilterMode.INCLUDE) {
+                            "Include Sources (${if (selectedSourceIds.isEmpty()) "All" else selectedSourceIds.size})"
+                        } else {
+                            "Exclude Sources (${excludedSourceIds.size} hidden)"
+                        },
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         color = accent,
                     )
                     TextButton(
-                        onClick = { RecommendationPrefs.setSelectedSourceIds(context, emptySet()) },
+                        onClick = {
+                            if (sourceFilterMode == SourceFilterMode.INCLUDE) {
+                                RecommendationPrefs.setSelectedSourceIds(context, emptySet())
+                            } else {
+                                RecommendationPrefs.setExcludedSourceIds(context, emptySet())
+                            }
+                        },
                     ) {
-                        Text(if (selectedSourceIds.isEmpty()) "All Active" else "Reset to All")
+                        Text(if (activeSet.isEmpty()) "All Active" else "Clear")
                     }
                 }
+
+                // Mode selector: Exclude selected sources OR Include only selected sources
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    GenreFilterPill(
+                        label = "Exclude Selected",
+                        selected = sourceFilterMode == SourceFilterMode.EXCLUDE,
+                        accent = Color(0xFFEF4444),
+                        onClick = { RecommendationPrefs.setSourceFilterMode(context, SourceFilterMode.EXCLUDE) },
+                    )
+                    GenreFilterPill(
+                        label = "Include Only",
+                        selected = sourceFilterMode == SourceFilterMode.INCLUDE,
+                        accent = accent,
+                        onClick = { RecommendationPrefs.setSourceFilterMode(context, SourceFilterMode.INCLUDE) },
+                    )
+                }
+
+                Text(
+                    text = if (sourceFilterMode == SourceFilterMode.EXCLUDE) {
+                        "Check one or more sources to hide them from recommendations."
+                    } else {
+                        "Check multiple sources to show recommendations only from them (none = all)."
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
 
                 if (availableSources.isEmpty()) {
                     Text(
@@ -1839,49 +1964,62 @@ fun RecommendationSettingsDialog(
                     androidx.compose.foundation.lazy.LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(180.dp),
+                            .height(190.dp),
                     ) {
                         items(
                             items = availableSources,
                             key = { "rec_src_${it.first}" },
                         ) { (srcId, srcLabel) ->
-                            val isChecked = selectedSourceIds.isEmpty() || srcId in selectedSourceIds
+                            val isChecked = if (sourceFilterMode == SourceFilterMode.INCLUDE) {
+                                srcId in selectedSourceIds
+                            } else {
+                                srcId in excludedSourceIds
+                            }
+                            val toggle: () -> Unit = {
+                                if (sourceFilterMode == SourceFilterMode.INCLUDE) {
+                                    RecommendationPrefs.toggleSourceSelected(context, srcId)
+                                } else {
+                                    RecommendationPrefs.toggleSourceExcluded(context, srcId)
+                                }
+                            }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable {
-                                        if (selectedSourceIds.isEmpty()) {
-                                            RecommendationPrefs.setSelectedSourceIds(context, setOf(srcId))
-                                        } else {
-                                            RecommendationPrefs.toggleSourceSelected(context, srcId)
-                                        }
-                                    }
+                                    .clickable(onClick = toggle)
                                     .padding(vertical = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Checkbox(
                                     checked = isChecked,
-                                    onCheckedChange = {
-                                        if (selectedSourceIds.isEmpty()) {
-                                            RecommendationPrefs.setSelectedSourceIds(context, setOf(srcId))
-                                        } else {
-                                            RecommendationPrefs.toggleSourceSelected(context, srcId)
-                                        }
-                                    },
+                                    onCheckedChange = { toggle() },
                                 )
                                 Text(
                                     text = srcLabel,
                                     style = MaterialTheme.typography.bodySmall,
+                                    color = if (sourceFilterMode == SourceFilterMode.EXCLUDE && isChecked) {
+                                        Color(0xFFEF4444)
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
                                 )
+                                if (sourceFilterMode == SourceFilterMode.EXCLUDE && isChecked) {
+                                    Text(
+                                        text = "Hidden",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFFEF4444),
+                                        modifier = Modifier.padding(end = 6.dp),
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
         },
-        confirmButton = {
+                confirmButton = {
             TextButton(onClick = onDismissRequest) {
                 Text("Done")
             }

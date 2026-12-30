@@ -112,18 +112,24 @@ data object DiscoverTab : Tab {
 
         val hideNsfw by RecommendationPrefs.hideNsfwRecommendations.collectAsState()
         val selectedSourceIds by RecommendationPrefs.selectedSourceIds.collectAsState()
+        val excludedSourceIds by RecommendationPrefs.excludedSourceIds.collectAsState()
+        val sourceFilterMode by RecommendationPrefs.sourceFilterMode.collectAsState()
         var showSettingsDialog by remember { mutableStateOf(false) }
         var refreshKey by remember { mutableIntStateOf(0) }
         var isRefreshingInBg by remember { mutableStateOf(false) }
         var sections by remember { mutableStateOf<List<DiscoverSourceGroup>>(emptyList()) }
 
-        LaunchedEffect(hideNsfw, selectedSourceIds, refreshKey) {
-            val cacheKey = if (hideNsfw) "discover_tab_sfw" else "discover_tab_all"
+        LaunchedEffect(hideNsfw, sourceFilterMode, selectedSourceIds, excludedSourceIds, refreshKey) {
+            val srcTag = RecommendationPrefs.sourceFilterCacheTag(sourceFilterMode, selectedSourceIds, excludedSourceIds)
+            val cacheKey = "discover_tab_${if (hideNsfw) "sfw" else "all"}_$srcTag"
 
             // 1. Show cached popular manga immediately
             val cachedFlat = withContext(Dispatchers.IO) {
                 RecommendationCache.loadOnlineRecommendations(context, cacheKey)
-                    .filter { !hideNsfw || !RecommendationNsfwFilter.isNsfwSManga(it.sManga, it.sourceName) }
+                    .filter {
+                        RecommendationPrefs.isSourceAllowed(it.sourceId, sourceFilterMode, selectedSourceIds, excludedSourceIds) &&
+                            (!hideNsfw || !RecommendationNsfwFilter.isNsfwSManga(it.sManga, it.sourceName))
+                    }
             }
             if (cachedFlat.isNotEmpty()) {
                 sections = cachedFlat
@@ -149,7 +155,7 @@ data object DiscoverTab : Tab {
                     .getOrDefault(emptyList())
                     .filter { src ->
                         src.id.toString() !in disabledIds &&
-                            (selectedSourceIds.isEmpty() || src.id in selectedSourceIds) &&
+                            RecommendationPrefs.isSourceAllowed(src.id, sourceFilterMode, selectedSourceIds, excludedSourceIds) &&
                             (!hideNsfw || !RecommendationNsfwFilter.isNsfwSourceName(src.name)) &&
                             (enabledLangs.isEmpty() || src.lang in enabledLangs || src.lang == "all")
                     }
