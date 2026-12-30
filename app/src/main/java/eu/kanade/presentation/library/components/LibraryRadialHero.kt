@@ -7,11 +7,9 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,20 +21,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -46,7 +40,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
-import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import eu.kanade.tachiyomi.ui.library.LibraryItem
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -203,7 +196,6 @@ internal fun LibraryRadialHero(
     circleScalePercent: Int = LibraryRadialPrefs.DEFAULT_SCALE_PERCENT,
     onClick: (LibraryManga) -> Unit,
     onLongClick: (LibraryManga) -> Unit,
-    onDisableCircleUi: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val progress = collapseProgress.coerceIn(0f, 1f)
@@ -215,10 +207,6 @@ internal fun LibraryRadialHero(
     val slideUpPx = with(density) { (84.dp * progress).toPx() }
     val alpha = (1f - progress * 0.85f).coerceIn(0.15f, 1f)
 
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val accentBlue = if (isDark) Color(0xFF38BDF8) else MaterialTheme.colorScheme.primary
-    val pillBg = if (isDark) Color(0xCC141823) else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.9f)
-    val pillBorder = if (isDark) Color.White.copy(alpha = 0.12f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
     val ringColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.24f * (1f - progress * 0.5f))
     val glowColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
 
@@ -330,41 +318,6 @@ internal fun LibraryRadialHero(
                 }
             }
 
-            // Quick Circle UI Switch tucked in top-right corner
-            if (onDisableCircleUi != null) {
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = pillBg,
-                    border = BorderStroke(1.dp, pillBorder),
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = 2.dp, end = 2.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 1.dp, bottom = 1.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text(
-                            text = "Circle",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = accentBlue,
-                        )
-                        Switch(
-                            checked = true,
-                            onCheckedChange = { checked ->
-                                if (!checked) onDisableCircleUi()
-                            },
-                            modifier = Modifier.scale(0.72f),
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color(0xFF0D1017),
-                                checkedTrackColor = accentBlue,
-                            ),
-                        )
-                    }
-                }
-            }
         }
     }
 }

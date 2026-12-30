@@ -103,14 +103,6 @@ internal fun LibraryComfortableGrid(
                     circleScalePercent = circleScalePercent,
                     onClick = onClick,
                     onLongClick = onLongClick,
-                    onDisableCircleUi = {
-                        val catId = activeRadialCategoryId
-                        if (catId != null) {
-                            LibraryRadialPrefs.setCategoryRadialEnabled(context, catId, false)
-                        } else {
-                            LibraryRadialPrefs.setUseRadialCircleUi(context, false)
-                        }
-                    },
                 )
             }
         }
