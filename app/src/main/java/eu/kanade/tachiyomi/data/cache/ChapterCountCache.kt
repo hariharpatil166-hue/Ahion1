@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.data.cache
 
 import android.content.Context
+import eu.kanade.tachiyomi.source.isNovelSource
 import eu.kanade.tachiyomi.source.model.SManga
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,17 +26,21 @@ data class CachedChapterCountEntry(
     val key: String,
     val mangaId: Long? = null,
     val sourceId: Long? = null,
+    val sourceName: String? = null,
+    val isNovel: Boolean? = null,
     val url: String? = null,
     val title: String,
+    val thumbnailUrl: String? = null,
+    val genre: String? = null,
     val chapterCount: Int,
     val updatedAt: Long,
 )
 
 /**
- * Inbuilt local cache storing manga name + chapter count on disk with:
+ * Inbuilt local cache storing manga/novel metadata + chapter count on disk with:
  * - Weekly (7-day) refresh window so sources are never spammed
- * - Strict 1 manga per second (1000ms) rate-limited background fetcher
- * - Support for both library manga (by mangaId) and online/recommendation manga (by sourceId + url)
+ * - Strict 1 item per second (1000ms) rate-limited background fetcher
+ * - Support for both library entries (by mangaId) and online/non-library entries (by sourceId + url)
  * - Offline inspection via [entries], [cacheVersion], [lastFullSyncMs], and [getDiskSizeBytes]
  */
 object ChapterCountCache {
@@ -47,7 +52,7 @@ object ChapterCountCache {
     /** 7 days in milliseconds (weekly update window). */
     val WEEKLY_TTL_MS: Long = TimeUnit.DAYS.toMillis(7)
 
-    /** Strict rate limit: 1 manga per second across all sources. */
+    /** Strict rate limit: 1 manga/novel per second across all sources. */
     const val FETCH_INTERVAL_MS: Long = 1_000L
 
     private const val DISK_FLUSH_BATCH_SIZE = 5
@@ -173,6 +178,7 @@ object ChapterCountCache {
             return@withContext
         }
 
+        val sourceManager = runCatching { context.applicationContext.appGraph.sourceManager }.getOrNull()
         val updated = _entries.value.toMutableMap()
         var changed = false
 
@@ -185,13 +191,21 @@ object ChapterCountCache {
 
             val existing = updated[libKey]
             val stale = existing == null || (now - existing.updatedAt) >= WEEKLY_TTL_MS
-            if (force || stale || existing.chapterCount != count || existing.title != title) {
+            val missingMeta = existing != null && (existing.isNovel == null || existing.sourceName.isNullOrBlank())
+            if (force || stale || missingMeta || existing.chapterCount != count || existing.title != title) {
+                val srcName = existing?.sourceName?.takeIf { it.isNotBlank() }
+                    ?: runCatching { sourceManager?.getOrStub(item.manga.source)?.name }.getOrNull()
+                val genreStr = item.manga.genre?.takeIf { it.isNotEmpty() }?.joinToString(", ")
                 val entry = CachedChapterCountEntry(
                     key = libKey,
                     mangaId = id,
                     sourceId = item.manga.source,
+                    sourceName = srcName,
+                    isNovel = item.manga.isNovel,
                     url = item.manga.url,
                     title = title,
+                    thumbnailUrl = item.manga.thumbnailUrl ?: existing?.thumbnailUrl,
+                    genre = genreStr ?: existing?.genre,
                     chapterCount = count,
                     updatedAt = now,
                 )
@@ -251,8 +265,8 @@ object ChapterCountCache {
     }
 
     /**
-     * Enqueues online/recommendation mangas to have their chapter count fetched in the background
-     * at a strict rate of **1 manga per second** (1000ms between requests).
+     * Enqueues online/recommendation mangas & novels to have their chapter count fetched in the background
+     * at a strict rate of **1 item per second** (1000ms between requests).
      * Entries already cached within the last 7 days are skipped automatically.
      */
     fun enqueueOnlineFetch(
@@ -289,8 +303,12 @@ object ChapterCountCache {
                                 updated[key] = CachedChapterCountEntry(
                                     key = key,
                                     sourceId = sourceId,
+                                    sourceName = source.name,
+                                    isNovel = source.isNovelSource(),
                                     url = sManga.url,
                                     title = sManga.title,
+                                    thumbnailUrl = sManga.thumbnail_url,
+                                    genre = sManga.genre,
                                     chapterCount = chapters.size,
                                     updatedAt = System.currentTimeMillis(),
                                 )
@@ -305,7 +323,7 @@ object ChapterCountCache {
                         } finally {
                             inFlightKeys.remove(key)
                         }
-                        // Strictly 1 manga per second to prevent source rate-limiting / IP blocks
+                        // Strictly 1 item per second to prevent source rate-limiting / IP blocks
                         delay(FETCH_INTERVAL_MS)
                     }
                     if (pendingFlushCount > 0) {
@@ -333,8 +351,12 @@ object ChapterCountCache {
                         key = key,
                         mangaId = if (obj.has("mangaId") && !obj.isNull("mangaId")) obj.getLong("mangaId") else null,
                         sourceId = if (obj.has("sourceId") && !obj.isNull("sourceId")) obj.getLong("sourceId") else null,
+                        sourceName = obj.optString("sourceName", "").ifBlank { null },
+                        isNovel = if (obj.has("isNovel") && !obj.isNull("isNovel")) obj.getBoolean("isNovel") else null,
                         url = obj.optString("url", "").ifBlank { null },
                         title = obj.optString("title", ""),
+                        thumbnailUrl = obj.optString("thumbnailUrl", "").ifBlank { null },
+                        genre = obj.optString("genre", "").ifBlank { null },
                         chapterCount = obj.optInt("count", 0),
                         updatedAt = obj.optLong("updatedAt", 0L),
                     )
@@ -352,8 +374,12 @@ object ChapterCountCache {
                     put("key", entry.key)
                     if (entry.mangaId != null) put("mangaId", entry.mangaId)
                     if (entry.sourceId != null) put("sourceId", entry.sourceId)
+                    if (!entry.sourceName.isNullOrBlank()) put("sourceName", entry.sourceName)
+                    if (entry.isNovel != null) put("isNovel", entry.isNovel)
                     if (entry.url != null) put("url", entry.url)
                     put("title", entry.title)
+                    if (!entry.thumbnailUrl.isNullOrBlank()) put("thumbnailUrl", entry.thumbnailUrl)
+                    if (!entry.genre.isNullOrBlank()) put("genre", entry.genre)
                     put("count", entry.chapterCount)
                     put("updatedAt", entry.updatedAt)
                 }

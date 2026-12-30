@@ -3,6 +3,7 @@
 package eu.kanade.presentation.library
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.RadioButton
@@ -132,6 +133,7 @@ fun LibrarySettingsDialog(
     onOpenNavBarStyle: (() -> Unit)? = null,
     activeCategoryManga: List<LibraryManga> = emptyList(),
     allLibraryManga: List<LibraryManga> = activeCategoryManga,
+    onClickManga: ((Long) -> Unit)? = null,
 ) {
     TabbedDialog(
         onDismissRequest = onDismissRequest,
@@ -189,6 +191,12 @@ fun LibrarySettingsDialog(
                             category = category,
                             viewModel = viewModel,
                             allLibraryManga = allLibraryManga,
+                            onClickManga = onClickManga?.let { cb ->
+                                { id ->
+                                    onDismissRequest()
+                                    cb(id)
+                                }
+                            },
                             allCategories = allCategories,
                             crossLibraryCategoryId = crossLibraryCategoryId,
                             statusFilter = statusFilter,
@@ -206,6 +214,12 @@ fun LibrarySettingsDialog(
                         2 -> DisplayPage(
                             category = category,
                             viewModel = viewModel,
+                            onClickManga = onClickManga?.let { cb ->
+                                { id ->
+                                    onDismissRequest()
+                                    cb(id)
+                                }
+                            },
                         )
                         3 -> TagsPage(
                             viewModel = viewModel,
@@ -274,6 +288,7 @@ private fun ColumnScope.FilterPage(
     category: Category? = null,
     viewModel: LibrarySettingsViewModel,
     allLibraryManga: List<LibraryManga> = emptyList(),
+    onClickManga: ((Long) -> Unit)? = null,
     allCategories: List<Category> = emptyList(),
     crossLibraryCategoryId: Long? = null,
     statusFilter: Int? = null,
@@ -437,6 +452,7 @@ private fun ColumnScope.FilterPage(
         }
     }
     var showOfflineCacheDialog by remember { mutableStateOf(false) }
+    var offlineCacheInitialTab by remember { mutableStateOf(0) }
 
     TriStateItem(
         label = when (filterChapterCount) {
@@ -467,15 +483,29 @@ private fun ColumnScope.FilterPage(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
             .padding(horizontal = TabbedDialogPaddings.Horizontal, vertical = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         FilterChip(
             selected = false,
-            onClick = { showOfflineCacheDialog = true },
+            onClick = {
+                offlineCacheInitialTab = 0
+                showOfflineCacheDialog = true
+            },
             label = {
-                Text("Offline Cache (${chapterCacheEntries.size})")
+                Text("Non-Lib Cache")
+            },
+        )
+        FilterChip(
+            selected = false,
+            onClick = {
+                offlineCacheInitialTab = 1
+                showOfflineCacheDialog = true
+            },
+            label = {
+                Text("Chapters (${chapterCacheEntries.size})")
             },
         )
         Text(
@@ -493,6 +523,8 @@ private fun ColumnScope.FilterPage(
     if (showOfflineCacheDialog) {
         OfflineCacheViewerDialog(
             libraryManga = allLibraryManga,
+            onClickManga = onClickManga,
+            initialTab = offlineCacheInitialTab,
             onDismissRequest = { showOfflineCacheDialog = false },
         )
     }
@@ -797,6 +829,7 @@ private val displayModes = listOf(
 private fun ColumnScope.DisplayPage(
     category: Category?,
     viewModel: LibrarySettingsViewModel,
+    onClickManga: ((Long) -> Unit)? = null,
 ) {
     val displayMode by viewModel.libraryPreferences.displayMode.collectAsState()
     SettingsChipRow(MR.strings.action_display_mode) {
@@ -944,6 +977,7 @@ private fun ColumnScope.DisplayPage(
         if (showRecSourcesDialog) {
             RecommendationSettingsDialog(
                 activeCategory = category,
+                onClickManga = onClickManga,
                 onDismissRequest = { showRecSourcesDialog = false },
             )
         }

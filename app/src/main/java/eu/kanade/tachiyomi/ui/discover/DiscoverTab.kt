@@ -58,7 +58,9 @@ import cafe.adriel.voyager.navigator.currentOrThrow
 import cafe.adriel.voyager.navigator.tab.TabOptions
 import coil3.compose.AsyncImage
 import eu.kanade.presentation.components.AppBar
+import eu.kanade.presentation.manga.components.CacheViewerCornerPill
 import eu.kanade.presentation.manga.components.NsfwFilterCornerPill
+import eu.kanade.presentation.manga.components.OfflineCacheViewerDialog
 import eu.kanade.presentation.manga.components.OnlineSourceRecommendation
 import eu.kanade.presentation.manga.components.RecommendationCache
 import eu.kanade.presentation.manga.components.RecommendationNsfwFilter
@@ -118,6 +120,7 @@ data object DiscoverTab : Tab {
         val minChapters by RecommendationPrefs.minChaptersFilter.collectAsState()
         val chapterCache by ChapterCountCache.entries.collectAsState()
         var showSettingsDialog by remember { mutableStateOf(false) }
+        var showCacheViewerDialog by remember { mutableStateOf(false) }
         var refreshKey by remember { mutableIntStateOf(0) }
         var isRefreshingInBg by remember { mutableStateOf(false) }
         var sections by remember { mutableStateOf<List<DiscoverSourceGroup>>(emptyList()) }
@@ -233,7 +236,16 @@ data object DiscoverTab : Tab {
         if (showSettingsDialog) {
             RecommendationSettingsDialog(
                 activeCategory = null,
+                onClickManga = { id -> navigator.push(MangaScreen(id, fromSource = true)) },
                 onDismissRequest = { showSettingsDialog = false },
+            )
+        }
+
+        if (showCacheViewerDialog) {
+            OfflineCacheViewerDialog(
+                onClickManga = { id -> navigator.push(MangaScreen(id, fromSource = true)) },
+                initialTab = 0,
+                onDismissRequest = { showCacheViewerDialog = false },
             )
         }
 
@@ -248,6 +260,11 @@ data object DiscoverTab : Tab {
                                 hideNsfw = hideNsfw,
                                 accent = accent,
                                 onClick = { RecommendationPrefs.setHideNsfwRecommendations(context, !hideNsfw) },
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            CacheViewerCornerPill(
+                                accent = accent,
+                                onClick = { showCacheViewerDialog = true },
                             )
                             IconButton(onClick = { showSettingsDialog = true }) {
                                 Icon(

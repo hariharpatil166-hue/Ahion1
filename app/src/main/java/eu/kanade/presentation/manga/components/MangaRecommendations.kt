@@ -539,6 +539,26 @@ object RecommendationCache {
         }
     }
 
+    fun removeItemFromAllBuckets(context: Context, sourceId: Long, url: String) {
+        runCatching {
+            val dir = cacheDir(context)
+            if (!dir.exists()) return
+            val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".json") } ?: return
+            for (file in files) {
+                val rawKey = file.name.removeSuffix(".json")
+                val existing = loadOnlineRecommendations(context, rawKey)
+                val filtered = existing.filterNot { it.sourceId == sourceId && it.sManga.url == url }
+                if (filtered.size != existing.size) {
+                    if (filtered.isEmpty()) {
+                        file.delete()
+                    } else {
+                        saveOnlineRecommendations(context, rawKey, filtered)
+                    }
+                }
+            }
+        }
+    }
+
     private fun formatBucketLabel(rawKey: String): String {
         val parts = rawKey.split("_").filter { it.isNotBlank() }
         val mode = when {
@@ -1223,6 +1243,7 @@ fun CinematicNonLibraryRecommendationsTab(
     val chapterCache by ChapterCountCache.entries.collectAsState()
     val entryRanks by FilteredLibraryStore.entryRanks.collectAsState()
     var showSettingsDialog by remember { mutableStateOf(false) }
+    var showOfflineCacheDialog by remember { mutableStateOf(false) }
     val homeGenres = remember(libraryManga, entryRanks, hideNsfw) {
         MangaRecommendationEngine.recommendForHomeScreen(
             libraryManga = libraryManga,
@@ -1352,7 +1373,17 @@ fun CinematicNonLibraryRecommendationsTab(
     if (showSettingsDialog) {
         RecommendationSettingsDialog(
             activeCategory = null,
+            onClickManga = onClickManga,
             onDismissRequest = { showSettingsDialog = false },
+        )
+    }
+
+    if (showOfflineCacheDialog) {
+        OfflineCacheViewerDialog(
+            libraryManga = libraryManga,
+            onClickManga = onClickManga,
+            initialTab = 0,
+            onDismissRequest = { showOfflineCacheDialog = false },
         )
     }
 
@@ -1394,11 +1425,16 @@ fun CinematicNonLibraryRecommendationsTab(
                     }
                 }
 
-                // Corner cluster: 18+ Filter + Settings + Refresh
+                // Corner cluster: 18+ Filter + Cache + Settings + Refresh
                 NsfwFilterCornerPill(
                     hideNsfw = hideNsfw,
                     accent = accent,
                     onClick = { RecommendationPrefs.setHideNsfwRecommendations(context, !hideNsfw) },
+                )
+
+                CacheViewerCornerPill(
+                    accent = accent,
+                    onClick = { showOfflineCacheDialog = true },
                 )
 
                 IconButton(
@@ -1538,6 +1574,35 @@ fun NsfwFilterCornerPill(
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
             color = textColor,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+        )
+    }
+}
+
+@Composable
+fun CacheViewerCornerPill(
+    label: String = "Cache",
+    accent: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val pillColor = if (isDark) Color(0xFF0D1017) else MaterialTheme.colorScheme.surfaceContainerHigh
+    val borderColor = accent.copy(alpha = 0.55f)
+
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = pillColor,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .clickable(onClick = onClick),
+    ) {
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            color = accent,
             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
         )
     }
@@ -1811,6 +1876,7 @@ fun CategoryRecommendationsCornerButton(
     if (showSettingsDialog) {
         RecommendationSettingsDialog(
             activeCategory = category,
+            onClickManga = onClickManga,
             onDismissRequest = { showSettingsDialog = false },
         )
     }
@@ -1958,6 +2024,7 @@ private fun CategoryRecommendationsDialog(
 @Composable
 fun RecommendationSettingsDialog(
     activeCategory: Category?,
+    onClickManga: ((Long) -> Unit)? = null,
     onDismissRequest: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -2102,7 +2169,7 @@ fun RecommendationSettingsDialog(
                             fontWeight = FontWeight.Medium,
                         )
                         Text(
-                            text = "${chapterCacheEntries.size} chapter entries • 7-day weekly",
+                            text = "Non-library manga & novels • ${chapterCacheEntries.size} ch cached",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -2247,20 +2314,47 @@ fun RecommendationSettingsDialog(
 
     if (showOfflineCacheDialog) {
         OfflineCacheViewerDialog(
+            onClickManga = onClickManga?.let { callback ->
+                { id ->
+                    showOfflineCacheDialog = false
+                    onDismissRequest()
+                    callback(id)
+                }
+            },
+            initialTab = 0,
             onDismissRequest = { showOfflineCacheDialog = false },
         )
     }
 }
 
 
+private data class NonLibraryCachedItem(
+    val key: String,
+    val sourceId: Long,
+    val sourceName: String,
+    val isNovel: Boolean,
+    val url: String,
+    val title: String,
+    val thumbnailUrl: String?,
+    val genre: String?,
+    val cachedChapterCount: Int?,
+    val updatedAt: Long,
+    val inChapterCache: Boolean,
+    val inRecCache: Boolean,
+)
+
 /**
- * 100% offline viewer for both saved caches:
- * 1. Weekly Chapter Count Cache ([ChapterCountCache]) — searchable by manga name, filterable by All/Library/Online
- * 2. Saved Recommendation Cache ([RecommendationCache]) — expandable offline lists of cached titles & sources
+ * Offline viewer for cached entries:
+ * 0. **Non-Library**: unified deduplicated view of every non-library manga & novel across both
+ *    [ChapterCountCache] and [RecommendationCache], filterable by All / Manga / Novels
+ * 1. **Chapters**: weekly chapter count cache with accurate Library vs Non-Lib + Manga / Novel filters
+ * 2. **Saved Recs**: saved recommendation cache buckets with Non-Lib Only + Manga / Novel filters
  */
 @Composable
 fun OfflineCacheViewerDialog(
     libraryManga: List<LibraryManga> = emptyList(),
+    onClickManga: ((Long) -> Unit)? = null,
+    initialTab: Int = 0,
     onDismissRequest: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -2275,17 +2369,186 @@ fun OfflineCacheViewerDialog(
     val isFetchingOnline by ChapterCountCache.isFetchingOnline.collectAsState()
     val fetchProgressText by ChapterCountCache.fetchProgressText.collectAsState()
 
-    var activeTab by remember { mutableIntStateOf(0) } // 0 = Chapter Counts, 1 = Saved Recs
+    var activeTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 2)) }
     var searchQuery by remember { mutableStateOf("") }
-    var scopeFilter by remember { mutableIntStateOf(0) } // 0 = All, 1 = Library, 2 = Online
+    var typeFilter by remember { mutableIntStateOf(0) } // 0 = All, 1 = Manga, 2 = Novels
+    var chapterScopeFilter by remember { mutableIntStateOf(0) } // 0 = All, 1 = Library, 2 = Non-Lib
+    var recNonLibOnly by remember { mutableStateOf(true) }
     var confirmClearChapters by remember { mutableStateOf(false) }
     var confirmClearRecs by remember { mutableStateOf(false) }
     var isSyncingNow by remember { mutableStateOf(false) }
     var recRefreshToken by remember { mutableIntStateOf(0) }
     var expandedBucketKey by remember { mutableStateOf<String?>(null) }
 
+    // Load real favorites list locally so Non-Library vs Library separation is accurate everywhere
+    var favoriteIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var favoriteSourceUrls by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var favoriteTitles by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    LaunchedEffect(libraryManga) {
+        val seedIds = libraryManga.mapTo(HashSet()) { it.manga.id }
+        val seedSourceUrls = libraryManga.mapTo(HashSet()) { "${it.manga.source}:${it.manga.url}" }
+        val seedTitles = libraryManga.mapTo(HashSet()) { it.manga.title.trim().lowercase() }
+        if (seedIds.isNotEmpty()) {
+            favoriteIds = seedIds
+            favoriteSourceUrls = seedSourceUrls
+            favoriteTitles = seedTitles
+        }
+        val dbFavs = withContext(Dispatchers.IO) {
+            runCatching { context.appGraph.getFavorites.await() }.getOrDefault(emptyList())
+        }
+        if (dbFavs.isNotEmpty()) {
+            favoriteIds = seedIds + dbFavs.map { it.id }
+            favoriteSourceUrls = seedSourceUrls + dbFavs.map { "${it.source}:${it.url}" }
+            favoriteTitles = seedTitles + dbFavs.map { it.title.trim().lowercase() }
+        }
+    }
+
+    var recBuckets by remember { mutableStateOf<List<RecommendationCache.CachedRecommendationBucket>>(emptyList()) }
+    var recDiskBytes by remember { mutableStateOf(0L) }
+    LaunchedEffect(recRefreshToken) {
+        val loaded = withContext(Dispatchers.IO) {
+            RecommendationCache.listCachedBuckets(context) to RecommendationCache.totalDiskSizeBytes(context)
+        }
+        recBuckets = loaded.first
+        recDiskBytes = loaded.second
+    }
+
+    // Locally resolve source names & Manga/Novel types (zero network calls)
+    var sourceMetaMap by remember { mutableStateOf<Map<Long, Pair<String, Boolean>>>(emptyMap()) }
+    LaunchedEffect(cacheVersion, recBuckets) {
+        val sourceIds = buildSet {
+            cacheEntries.values.forEach { it.sourceId?.let(this::add) }
+            recBuckets.forEach { b -> b.items.forEach { add(it.sourceId) } }
+        }
+        if (sourceIds.isNotEmpty()) {
+            sourceMetaMap = withContext(Dispatchers.IO) {
+                val sm = runCatching { context.appGraph.sourceManager }.getOrNull()
+                sourceIds.associateWith { sid ->
+                    val src = runCatching { sm?.getOrStub(sid) }.getOrNull()
+                    (src?.name ?: "Source $sid") to (runCatching { src?.isNovelSource() }.getOrNull() ?: false)
+                }
+            }
+        }
+    }
+
     val lastSyncMs = remember(cacheVersion) { ChapterCountCache.lastFullSyncMs(context) }
     val chapterDiskBytes = remember(cacheVersion) { ChapterCountCache.getDiskSizeBytes(context) }
+
+    fun isEntryInLibrary(entry: eu.kanade.tachiyomi.data.cache.CachedChapterCountEntry): Boolean {
+        if (entry.key.startsWith("lib:")) return true
+        if (entry.mangaId != null && entry.mangaId in favoriteIds) return true
+        val srcUrl = if (entry.sourceId != null && !entry.url.isNullOrBlank()) {
+            "${entry.sourceId}:${entry.url}"
+        } else {
+            null
+        }
+        if (srcUrl != null && srcUrl in favoriteSourceUrls) return true
+        val normTitle = entry.title.trim().lowercase()
+        return normTitle.isNotEmpty() && normTitle in favoriteTitles
+    }
+
+    fun isRecInLibrary(rec: OnlineSourceRecommendation): Boolean {
+        if ("${rec.sourceId}:${rec.sManga.url}" in favoriteSourceUrls) return true
+        val normTitle = rec.sManga.title.trim().lowercase()
+        return normTitle.isNotEmpty() && normTitle in favoriteTitles
+    }
+
+    fun resolveEntryIsNovel(entry: eu.kanade.tachiyomi.data.cache.CachedChapterCountEntry): Boolean {
+        return entry.isNovel ?: entry.sourceId?.let { sourceMetaMap[it]?.second } ?: false
+    }
+
+    fun resolveEntrySourceName(entry: eu.kanade.tachiyomi.data.cache.CachedChapterCountEntry): String {
+        return entry.sourceName?.takeIf { it.isNotBlank() }
+            ?: entry.sourceId?.let { sourceMetaMap[it]?.first }
+            ?: "Unknown source"
+    }
+
+    // Unified deduplicated list of ALL cached non-library manga & novels
+    val allNonLibraryItems = remember(cacheEntries, recBuckets, favoriteIds, favoriteSourceUrls, favoriteTitles, sourceMetaMap) {
+        val merged = LinkedHashMap<String, NonLibraryCachedItem>()
+
+        for (entry in cacheEntries.values) {
+            if (!entry.key.startsWith("src:")) continue
+            val srcId = entry.sourceId ?: continue
+            val url = entry.url?.takeIf { it.isNotBlank() } ?: continue
+            if (isEntryInLibrary(entry)) continue
+            val normKey = "$srcId:$url"
+            merged[normKey] = NonLibraryCachedItem(
+                key = entry.key,
+                sourceId = srcId,
+                sourceName = resolveEntrySourceName(entry),
+                isNovel = resolveEntryIsNovel(entry),
+                url = url,
+                title = entry.title,
+                thumbnailUrl = entry.thumbnailUrl,
+                genre = entry.genre,
+                cachedChapterCount = entry.chapterCount,
+                updatedAt = entry.updatedAt,
+                inChapterCache = true,
+                inRecCache = false,
+            )
+        }
+
+        for (bucket in recBuckets) {
+            for (rec in bucket.items) {
+                if (isRecInLibrary(rec)) continue
+                val normKey = "${rec.sourceId}:${rec.sManga.url}"
+                val existing = merged[normKey]
+                if (existing == null) {
+                    val chEntry = cacheEntries[ChapterCountCache.onlineKey(rec.sourceId, rec.sManga.url)]
+                    val resolvedNovel = rec.isNovel || (sourceMetaMap[rec.sourceId]?.second == true)
+                    merged[normKey] = NonLibraryCachedItem(
+                        key = ChapterCountCache.onlineKey(rec.sourceId, rec.sManga.url),
+                        sourceId = rec.sourceId,
+                        sourceName = rec.sourceName.ifBlank { sourceMetaMap[rec.sourceId]?.first ?: "Source ${rec.sourceId}" },
+                        isNovel = resolvedNovel,
+                        url = rec.sManga.url,
+                        title = rec.sManga.title,
+                        thumbnailUrl = rec.sManga.thumbnail_url,
+                        genre = rec.sManga.genre,
+                        cachedChapterCount = chEntry?.chapterCount,
+                        updatedAt = maxOf(bucket.updatedAt, chEntry?.updatedAt ?: 0L),
+                        inChapterCache = chEntry != null,
+                        inRecCache = true,
+                    )
+                } else {
+                    merged[normKey] = existing.copy(
+                        sourceName = existing.sourceName.ifBlank { rec.sourceName },
+                        isNovel = existing.isNovel || rec.isNovel,
+                        thumbnailUrl = existing.thumbnailUrl ?: rec.sManga.thumbnail_url,
+                        genre = existing.genre ?: rec.sManga.genre,
+                        updatedAt = maxOf(existing.updatedAt, bucket.updatedAt),
+                        inRecCache = true,
+                    )
+                }
+            }
+        }
+
+        merged.values.sortedWith(
+            compareByDescending<NonLibraryCachedItem> { it.updatedAt }
+                .thenBy { it.title.lowercase() },
+        )
+    }
+
+    val nonLibMangaCount = remember(allNonLibraryItems) { allNonLibraryItems.count { !it.isNovel } }
+    val nonLibNovelCount = allNonLibraryItems.size - nonLibMangaCount
+
+    val filteredNonLibraryItems = remember(allNonLibraryItems, typeFilter, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        allNonLibraryItems.filter { item ->
+            val typeOk = when (typeFilter) {
+                1 -> !item.isNovel
+                2 -> item.isNovel
+                else -> true
+            }
+            val queryOk = q.isEmpty() ||
+                item.title.lowercase().contains(q) ||
+                item.sourceName.lowercase().contains(q) ||
+                (item.genre?.lowercase()?.contains(q) == true)
+            typeOk && queryOk
+        }
+    }
 
     val allEntriesSorted = remember(cacheEntries) {
         cacheEntries.values.sortedWith(
@@ -2293,38 +2556,62 @@ fun OfflineCacheViewerDialog(
                 .thenBy { it.title.lowercase() },
         )
     }
-    val libraryEntryCount = remember(allEntriesSorted) {
-        allEntriesSorted.count { it.key.startsWith("lib:") }
+    val libraryEntryCount = remember(allEntriesSorted, favoriteIds, favoriteSourceUrls, favoriteTitles) {
+        allEntriesSorted.count { isEntryInLibrary(it) }
     }
-    val onlineEntryCount = allEntriesSorted.size - libraryEntryCount
+    val nonLibChapterEntryCount = allEntriesSorted.size - libraryEntryCount
 
-    val filteredChapterEntries = remember(allEntriesSorted, scopeFilter, searchQuery) {
+    val filteredChapterEntries = remember(allEntriesSorted, chapterScopeFilter, typeFilter, searchQuery, favoriteIds, favoriteSourceUrls, favoriteTitles, sourceMetaMap) {
         val q = searchQuery.trim().lowercase()
         allEntriesSorted.filter { entry ->
-            val scopeOk = when (scopeFilter) {
-                1 -> entry.key.startsWith("lib:")
-                2 -> entry.key.startsWith("src:")
+            val inLib = isEntryInLibrary(entry)
+            val isNov = resolveEntryIsNovel(entry)
+            val scopeOk = when (chapterScopeFilter) {
+                1 -> inLib
+                2 -> !inLib
                 else -> true
             }
-            val queryOk = q.isEmpty() || entry.title.lowercase().contains(q)
-            scopeOk && queryOk
+            val typeOk = when (typeFilter) {
+                1 -> !isNov
+                2 -> isNov
+                else -> true
+            }
+            val queryOk = q.isEmpty() ||
+                entry.title.lowercase().contains(q) ||
+                resolveEntrySourceName(entry).lowercase().contains(q)
+            scopeOk && typeOk && queryOk
         }
     }
 
-    var recBuckets by remember { mutableStateOf<List<RecommendationCache.CachedRecommendationBucket>>(emptyList()) }
-    var recDiskBytes by remember { mutableStateOf(0L) }
-    LaunchedEffect(activeTab, recRefreshToken) {
-        if (activeTab == 1) {
-            val loaded = withContext(Dispatchers.IO) {
-                RecommendationCache.listCachedBuckets(context) to RecommendationCache.totalDiskSizeBytes(context)
+    val openCachedOnline: (Long, Boolean, String, String, String?, String?) -> Unit = { sourceId, isNovel, url, title, thumb, genre ->
+        if (onClickManga != null) {
+            scope.launch {
+                val saved = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val sManga = SManga.create().apply {
+                            this.url = url
+                            this.title = title
+                            this.thumbnail_url = thumb
+                            this.genre = genre
+                        }
+                        val domain = sManga.toDomainManga(
+                            sourceId = sourceId,
+                            isNovel = isNovel,
+                        )
+                        context.appGraph.networkToLocalManga(domain)
+                    }.getOrNull()
+                }
+                if (saved != null) {
+                    onDismissRequest()
+                    onClickManga(saved.id)
+                }
             }
-            recBuckets = loaded.first
-            recDiskBytes = loaded.second
         }
     }
 
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val accent = if (isDark) Color(0xFF38BDF8) else MaterialTheme.colorScheme.primary
+    val novelAccent = if (isDark) Color(0xFFC084FC) else MaterialTheme.colorScheme.tertiary
     val cardBg = if (isDark) Color(0xFF0D1017) else MaterialTheme.colorScheme.surfaceContainerLow
     val cardBorder = if (isDark) Color.White.copy(alpha = 0.09f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
 
@@ -2349,384 +2636,270 @@ fun OfflineCacheViewerDialog(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                // Tab switcher: Chapter Counts | Saved Recs
-                Row(
+                // Top tabs: Non-Library | Chapters | Saved Recs
+                LazyRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    GenreFilterPill(
-                        label = "Chapters (${allEntriesSorted.size})",
-                        selected = activeTab == 0,
-                        accent = accent,
-                        onClick = {
-                            activeTab = 0
-                            confirmClearRecs = false
-                        },
-                    )
-                    GenreFilterPill(
-                        label = "Saved Recs",
-                        selected = activeTab == 1,
-                        accent = accent,
-                        onClick = {
-                            activeTab = 1
-                            confirmClearChapters = false
-                        },
-                    )
+                    item {
+                        GenreFilterPill(
+                            label = "Non-Library (${allNonLibraryItems.size})",
+                            selected = activeTab == 0,
+                            accent = accent,
+                            onClick = {
+                                activeTab = 0
+                                confirmClearChapters = false
+                                confirmClearRecs = false
+                            },
+                        )
+                    }
+                    item {
+                        GenreFilterPill(
+                            label = "Chapters (${allEntriesSorted.size})",
+                            selected = activeTab == 1,
+                            accent = accent,
+                            onClick = {
+                                activeTab = 1
+                                confirmClearRecs = false
+                            },
+                        )
+                    }
+                    item {
+                        GenreFilterPill(
+                            label = "Saved Recs",
+                            selected = activeTab == 2,
+                            accent = accent,
+                            onClick = {
+                                activeTab = 2
+                                confirmClearChapters = false
+                            },
+                        )
+                    }
                 }
 
-                if (activeTab == 0) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = cardBg,
-                        border = BorderStroke(1.dp, cardBorder),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                when (activeTab) {
+                    0 -> {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = cardBg,
+                            border = BorderStroke(1.dp, cardBorder),
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text(
-                                text = "Library: $libraryEntryCount • Online: $onlineEntryCount • ${formatCacheBytes(chapterDiskBytes)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = "Last weekly sync: ${if (lastSyncMs > 0L) formatCacheDate(lastSyncMs) else "Not yet"} (7-day TTL)",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            if (isFetchingOnline && fetchProgressText.isNotBlank()) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
                                 Text(
-                                    text = fetchProgressText,
+                                    text = "Manga: $nonLibMangaCount • Novels: $nonLibNovelCount • Total: ${allNonLibraryItems.size}",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = accent,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                 )
-                            }
-                        }
-                    }
-
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        placeholder = { Text("Search cached manga...", fontSize = 13.sp) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Outlined.Search,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        },
-                        trailingIcon = {
-                            if (searchQuery.isNotEmpty()) {
-                                IconButton(
-                                    onClick = { searchQuery = "" },
-                                    modifier = Modifier.size(28.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Clear,
-                                        contentDescription = "Clear search",
-                                        modifier = Modifier.size(16.dp),
+                                Text(
+                                    text = if (onClickManga != null) {
+                                        "Combined from chapter & rec caches • Tap to open offline"
+                                    } else {
+                                        "Combined from chapter & rec caches"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                if (isFetchingOnline && fetchProgressText.isNotBlank()) {
+                                    Text(
+                                        text = fetchProgressText,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = accent,
                                     )
                                 }
                             }
-                        },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        GenreFilterPill(
-                            label = "All",
-                            selected = scopeFilter == 0,
-                            accent = accent,
-                            onClick = { scopeFilter = 0 },
-                        )
-                        GenreFilterPill(
-                            label = "Library",
-                            selected = scopeFilter == 1,
-                            accent = accent,
-                            onClick = { scopeFilter = 1 },
-                        )
-                        GenreFilterPill(
-                            label = "Online",
-                            selected = scopeFilter == 2,
-                            accent = accent,
-                            onClick = { scopeFilter = 2 },
-                        )
-                    }
-
-                    if (filteredChapterEntries.isEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(160.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = if (allEntriesSorted.isEmpty()) {
-                                    "No chapter counts cached yet."
-                                } else {
-                                    "No cached manga match your search."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
                         }
-                    } else {
-                        LazyColumn(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(220.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            items(
-                                items = filteredChapterEntries,
-                                key = { "offline_ch_${it.key}" },
-                            ) { entry ->
-                                val isLibrary = entry.key.startsWith("lib:")
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = cardBg,
-                                    border = BorderStroke(0.75.dp, cardBorder),
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = { Text("Search title, source, or genre...", fontSize = 13.sp) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.Search,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            },
+                            trailingIcon = {
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = { searchQuery = "" },
+                                        modifier = Modifier.size(28.dp),
                                     ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = entry.title.ifBlank { "(Untitled)" },
-                                                style = MaterialTheme.typography.bodySmall,
-                                                fontWeight = FontWeight.Medium,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                            Text(
-                                                text = "${if (isLibrary) "Library" else "Online"} • ${formatCacheDate(entry.updatedAt)}",
-                                                fontSize = 10.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                        Surface(
-                                            shape = RoundedCornerShape(6.dp),
-                                            color = accent.copy(alpha = 0.16f),
-                                            border = BorderStroke(0.75.dp, accent.copy(alpha = 0.45f)),
-                                        ) {
-                                            Text(
-                                                text = "${entry.chapterCount} ch",
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = accent,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = {
-                                                scope.launch {
-                                                    ChapterCountCache.deleteEntry(context, entry.key)
-                                                }
-                                            },
-                                            modifier = Modifier.size(26.dp),
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.Clear,
-                                                contentDescription = "Remove entry",
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(14.dp),
-                                            )
-                                        }
+                                        Icon(
+                                            imageVector = Icons.Filled.Clear,
+                                            contentDescription = "Clear search",
+                                            modifier = Modifier.size(16.dp),
+                                        )
                                     }
-                                }
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (libraryManga.isNotEmpty()) {
-                            TextButton(
-                                enabled = !isSyncingNow,
-                                onClick = {
-                                    isSyncingNow = true
-                                    scope.launch {
-                                        ChapterCountCache.syncFromLibrary(context, libraryManga, force = true)
-                                        isSyncingNow = false
-                                    }
-                                },
-                            ) {
-                                Text(if (isSyncingNow) "Syncing..." else "Sync Library")
-                            }
-                        } else {
-                            Spacer(modifier = Modifier.width(1.dp))
-                        }
-
-                        TextButton(
-                            onClick = {
-                                if (!confirmClearChapters) {
-                                    confirmClearChapters = true
-                                } else {
-                                    confirmClearChapters = false
-                                    scope.launch { ChapterCountCache.clearCache(context) }
                                 }
                             },
-                        ) {
-                            Text(
-                                text = if (confirmClearChapters) "Confirm Clear?" else "Clear Cache",
-                                color = Color(0xFFEF4444),
-                            )
-                        }
-                    }
-                } else {
-                    val totalRecTitles = remember(recBuckets) { recBuckets.sumOf { it.itemCount } }
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = cardBg,
-                        border = BorderStroke(1.dp, cardBorder),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            Text(
-                                text = "Saved lists: ${recBuckets.size} • Titles: $totalRecTitles • ${formatCacheBytes(recDiskBytes)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = "Tap a saved list below to view cached titles offline.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
 
-                    if (recBuckets.isEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(180.dp),
-                            contentAlignment = Alignment.Center,
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = "No recommendation lists cached yet.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            GenreFilterPill(
+                                label = "All (${allNonLibraryItems.size})",
+                                selected = typeFilter == 0,
+                                accent = accent,
+                                onClick = { typeFilter = 0 },
+                            )
+                            GenreFilterPill(
+                                label = "Manga ($nonLibMangaCount)",
+                                selected = typeFilter == 1,
+                                accent = accent,
+                                onClick = { typeFilter = 1 },
+                            )
+                            GenreFilterPill(
+                                label = "Novels ($nonLibNovelCount)",
+                                selected = typeFilter == 2,
+                                accent = novelAccent,
+                                onClick = { typeFilter = 2 },
                             )
                         }
-                    } else {
-                        LazyColumn(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(240.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            items(
-                                items = recBuckets,
-                                key = { "rec_bucket_${it.key}" },
-                            ) { bucket ->
-                                val isExpanded = expandedBucketKey == bucket.key
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = cardBg,
-                                    border = BorderStroke(0.75.dp, if (isExpanded) accent.copy(alpha = 0.55f) else cardBorder),
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Column(modifier = Modifier.fillMaxWidth()) {
+
+                        if (filteredNonLibraryItems.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(180.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = if (allNonLibraryItems.isEmpty()) {
+                                        "No non-library manga or novels cached yet. Browse Discover or Recommendations to populate the cache."
+                                    } else {
+                                        "No cached non-library titles match your filter."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(240.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                items(
+                                    items = filteredNonLibraryItems,
+                                    key = { "nonlib_${it.sourceId}_${it.url}" },
+                                ) { item ->
+                                    val badgeAccent = if (item.isNovel) novelAccent else accent
+                                    val originLabel = when {
+                                        item.inChapterCache && item.inRecCache -> "Ch + Recs"
+                                        item.inChapterCache -> "Chapters"
+                                        else -> "Recs"
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = cardBg,
+                                        border = BorderStroke(0.75.dp, cardBorder),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable(enabled = onClickManga != null) {
+                                                openCachedOnline(
+                                                    item.sourceId,
+                                                    item.isNovel,
+                                                    item.url,
+                                                    item.title,
+                                                    item.thumbnailUrl,
+                                                    item.genre,
+                                                )
+                                            },
+                                    ) {
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .clickable {
-                                                    expandedBucketKey = if (isExpanded) null else bucket.key
-                                                }
-                                                .padding(start = 10.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
+                                                .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         ) {
                                             Column(modifier = Modifier.weight(1f)) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                                ) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(4.dp),
+                                                        color = badgeAccent.copy(alpha = 0.16f),
+                                                    ) {
+                                                        Text(
+                                                            text = if (item.isNovel) "Novel" else "Manga",
+                                                            fontSize = 9.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = badgeAccent,
+                                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                                                        )
+                                                    }
+                                                    Text(
+                                                        text = item.title.ifBlank { "(Untitled)" },
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        fontWeight = FontWeight.Medium,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f),
+                                                    )
+                                                }
                                                 Text(
-                                                    text = bucket.label,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    fontWeight = FontWeight.SemiBold,
+                                                    text = "${item.sourceName} • $originLabel • ${formatCacheDate(item.updatedAt)}",
+                                                    fontSize = 10.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
                                                 )
-                                                Text(
-                                                    text = "${bucket.itemCount} titles • ${formatCacheBytes(bucket.sizeBytes)} • ${formatCacheDate(bucket.updatedAt)}",
-                                                    fontSize = 10.sp,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                )
+                                            }
+                                            if (item.cachedChapterCount != null) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = badgeAccent.copy(alpha = 0.16f),
+                                                    border = BorderStroke(0.75.dp, badgeAccent.copy(alpha = 0.45f)),
+                                                ) {
+                                                    Text(
+                                                        text = "${item.cachedChapterCount} ch",
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = badgeAccent,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                    )
+                                                }
                                             }
                                             IconButton(
                                                 onClick = {
                                                     scope.launch(Dispatchers.IO) {
-                                                        RecommendationCache.deleteBucket(context, bucket.key)
-                                                        recRefreshToken++
+                                                        if (item.inChapterCache) {
+                                                            ChapterCountCache.deleteEntry(context, item.key)
+                                                        }
+                                                        if (item.inRecCache) {
+                                                            RecommendationCache.removeItemFromAllBuckets(
+                                                                context,
+                                                                item.sourceId,
+                                                                item.url,
+                                                            )
+                                                            recRefreshToken++
+                                                        }
                                                     }
                                                 },
                                                 modifier = Modifier.size(26.dp),
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Filled.Delete,
-                                                    contentDescription = "Delete cached list",
+                                                    imageVector = Icons.Filled.Clear,
+                                                    contentDescription = "Remove cached item",
                                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.size(15.dp),
+                                                    modifier = Modifier.size(14.dp),
                                                 )
-                                            }
-                                            Icon(
-                                                imageVector = if (isExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                                                contentDescription = null,
-                                                tint = accent,
-                                                modifier = Modifier.size(18.dp),
-                                            )
-                                        }
-
-                                        if (isExpanded && bucket.items.isNotEmpty()) {
-                                            HorizontalDivider(color = cardBorder, thickness = 0.5.dp)
-                                            Column(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                                            ) {
-                                                bucket.items.forEach { rec ->
-                                                    val chCount = cacheEntries[ChapterCountCache.onlineKey(rec.sourceId, rec.sManga.url)]?.chapterCount
-                                                    Row(
-                                                        modifier = Modifier.fillMaxWidth(),
-                                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                    ) {
-                                                        Text(
-                                                            text = rec.sManga.title,
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis,
-                                                            modifier = Modifier.weight(1f).padding(end = 8.dp),
-                                                        )
-                                                        Text(
-                                                            text = buildString {
-                                                                append(rec.sourceName)
-                                                                if (chCount != null) append(" • ").append(chCount).append("ch")
-                                                            },
-                                                            fontSize = 10.sp,
-                                                            color = accent,
-                                                            maxLines = 1,
-                                                        )
-                                                    }
-                                                }
                                             }
                                         }
                                     }
@@ -2735,27 +2908,509 @@ fun OfflineCacheViewerDialog(
                         }
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                    ) {
-                        TextButton(
-                            onClick = {
-                                if (!confirmClearRecs) {
-                                    confirmClearRecs = true
-                                } else {
-                                    confirmClearRecs = false
-                                    scope.launch(Dispatchers.IO) {
-                                        RecommendationCache.clearAll(context)
-                                        recRefreshToken++
+                    1 -> {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = cardBg,
+                            border = BorderStroke(1.dp, cardBorder),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Text(
+                                    text = "Library: $libraryEntryCount • Non-Lib: $nonLibChapterEntryCount • ${formatCacheBytes(chapterDiskBytes)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = "Last weekly sync: ${if (lastSyncMs > 0L) formatCacheDate(lastSyncMs) else "Not yet"} (7-day TTL)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                if (isFetchingOnline && fetchProgressText.isNotBlank()) {
+                                    Text(
+                                        text = fetchProgressText,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = accent,
+                                    )
+                                }
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = { Text("Search cached manga or novel...", fontSize = 13.sp) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.Search,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            },
+                            trailingIcon = {
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = { searchQuery = "" },
+                                        modifier = Modifier.size(28.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Clear,
+                                            contentDescription = "Clear search",
+                                            modifier = Modifier.size(16.dp),
+                                        )
                                     }
                                 }
                             },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = if (confirmClearRecs) "Confirm Clear?" else "Clear Rec Cache",
-                                color = Color(0xFFEF4444),
-                            )
+                            item {
+                                GenreFilterPill(
+                                    label = "All",
+                                    selected = chapterScopeFilter == 0,
+                                    accent = accent,
+                                    onClick = { chapterScopeFilter = 0 },
+                                )
+                            }
+                            item {
+                                GenreFilterPill(
+                                    label = "Library",
+                                    selected = chapterScopeFilter == 1,
+                                    accent = accent,
+                                    onClick = { chapterScopeFilter = 1 },
+                                )
+                            }
+                            item {
+                                GenreFilterPill(
+                                    label = "Non-Lib",
+                                    selected = chapterScopeFilter == 2,
+                                    accent = accent,
+                                    onClick = { chapterScopeFilter = 2 },
+                                )
+                            }
+                            item {
+                                GenreFilterPill(
+                                    label = "Manga",
+                                    selected = typeFilter == 1,
+                                    accent = accent,
+                                    onClick = { typeFilter = if (typeFilter == 1) 0 else 1 },
+                                )
+                            }
+                            item {
+                                GenreFilterPill(
+                                    label = "Novels",
+                                    selected = typeFilter == 2,
+                                    accent = novelAccent,
+                                    onClick = { typeFilter = if (typeFilter == 2) 0 else 2 },
+                                )
+                            }
+                        }
+
+                        if (filteredChapterEntries.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(160.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = if (allEntriesSorted.isEmpty()) {
+                                        "No chapter counts cached yet."
+                                    } else {
+                                        "No cached entries match your filter."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(210.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                items(
+                                    items = filteredChapterEntries,
+                                    key = { "offline_ch_${it.key}" },
+                                ) { entry ->
+                                    val isLibrary = isEntryInLibrary(entry)
+                                    val isNov = resolveEntryIsNovel(entry)
+                                    val badgeAccent = if (isNov) novelAccent else accent
+                                    val canOpen = onClickManga != null && (entry.mangaId != null || (entry.sourceId != null && !entry.url.isNullOrBlank()))
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = cardBg,
+                                        border = BorderStroke(0.75.dp, cardBorder),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable(enabled = canOpen) {
+                                                if (entry.mangaId != null && onClickManga != null) {
+                                                    onDismissRequest()
+                                                    onClickManga(entry.mangaId)
+                                                } else if (entry.sourceId != null && !entry.url.isNullOrBlank()) {
+                                                    openCachedOnline(
+                                                        entry.sourceId,
+                                                        isNov,
+                                                        entry.url,
+                                                        entry.title,
+                                                        entry.thumbnailUrl,
+                                                        entry.genre,
+                                                    )
+                                                }
+                                            },
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = entry.title.ifBlank { "(Untitled)" },
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    fontWeight = FontWeight.Medium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                Text(
+                                                    text = "${if (isNov) "Novel" else "Manga"} • ${if (isLibrary) "Library" else "Non-Lib"} • ${resolveEntrySourceName(entry)} • ${formatCacheDate(entry.updatedAt)}",
+                                                    fontSize = 10.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = badgeAccent.copy(alpha = 0.16f),
+                                                border = BorderStroke(0.75.dp, badgeAccent.copy(alpha = 0.45f)),
+                                            ) {
+                                                Text(
+                                                    text = "${entry.chapterCount} ch",
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = badgeAccent,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    scope.launch {
+                                                        ChapterCountCache.deleteEntry(context, entry.key)
+                                                    }
+                                                },
+                                                modifier = Modifier.size(26.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Clear,
+                                                    contentDescription = "Remove entry",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(14.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (libraryManga.isNotEmpty()) {
+                                TextButton(
+                                    enabled = !isSyncingNow,
+                                    onClick = {
+                                        isSyncingNow = true
+                                        scope.launch {
+                                            ChapterCountCache.syncFromLibrary(context, libraryManga, force = true)
+                                            isSyncingNow = false
+                                        }
+                                    },
+                                ) {
+                                    Text(if (isSyncingNow) "Syncing..." else "Sync Library")
+                                }
+                            } else {
+                                Spacer(modifier = Modifier.width(1.dp))
+                            }
+
+                            TextButton(
+                                onClick = {
+                                    if (!confirmClearChapters) {
+                                        confirmClearChapters = true
+                                    } else {
+                                        confirmClearChapters = false
+                                        scope.launch { ChapterCountCache.clearCache(context) }
+                                    }
+                                },
+                            ) {
+                                Text(
+                                    text = if (confirmClearChapters) "Confirm Clear?" else "Clear Cache",
+                                    color = Color(0xFFEF4444),
+                                )
+                            }
+                        }
+                    }
+
+                    else -> {
+                        val totalRecTitles = remember(recBuckets) { recBuckets.sumOf { it.itemCount } }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = cardBg,
+                            border = BorderStroke(1.dp, cardBorder),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = "Saved lists: ${recBuckets.size} • Titles: $totalRecTitles • ${formatCacheBytes(recDiskBytes)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = "Tap a saved list to expand • Tap a title to open offline",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            item {
+                                GenreFilterPill(
+                                    label = "Non-Lib Only",
+                                    selected = recNonLibOnly,
+                                    accent = accent,
+                                    onClick = { recNonLibOnly = !recNonLibOnly },
+                                )
+                            }
+                            item {
+                                GenreFilterPill(
+                                    label = "All",
+                                    selected = typeFilter == 0,
+                                    accent = accent,
+                                    onClick = { typeFilter = 0 },
+                                )
+                            }
+                            item {
+                                GenreFilterPill(
+                                    label = "Manga",
+                                    selected = typeFilter == 1,
+                                    accent = accent,
+                                    onClick = { typeFilter = 1 },
+                                )
+                            }
+                            item {
+                                GenreFilterPill(
+                                    label = "Novels",
+                                    selected = typeFilter == 2,
+                                    accent = novelAccent,
+                                    onClick = { typeFilter = 2 },
+                                )
+                            }
+                        }
+
+                        if (recBuckets.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(180.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "No recommendation lists cached yet.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(225.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                items(
+                                    items = recBuckets,
+                                    key = { "rec_bucket_${it.key}" },
+                                ) { bucket ->
+                                    val filteredBucketItems = remember(bucket.items, recNonLibOnly, typeFilter, favoriteSourceUrls, favoriteTitles, sourceMetaMap) {
+                                        bucket.items.filter { rec ->
+                                            val libOk = !recNonLibOnly || !isRecInLibrary(rec)
+                                            val isNov = rec.isNovel || (sourceMetaMap[rec.sourceId]?.second == true)
+                                            val typeOk = when (typeFilter) {
+                                                1 -> !isNov
+                                                2 -> isNov
+                                                else -> true
+                                            }
+                                            libOk && typeOk
+                                        }
+                                    }
+                                    val isExpanded = expandedBucketKey == bucket.key
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = cardBg,
+                                        border = BorderStroke(0.75.dp, if (isExpanded) accent.copy(alpha = 0.55f) else cardBorder),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable {
+                                                        expandedBucketKey = if (isExpanded) null else bucket.key
+                                                    }
+                                                    .padding(start = 10.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = bucket.label,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                    Text(
+                                                        text = "${filteredBucketItems.size}/${bucket.itemCount} shown • ${formatCacheBytes(bucket.sizeBytes)} • ${formatCacheDate(bucket.updatedAt)}",
+                                                        fontSize = 10.sp,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
+                                                }
+                                                IconButton(
+                                                    onClick = {
+                                                        scope.launch(Dispatchers.IO) {
+                                                            RecommendationCache.deleteBucket(context, bucket.key)
+                                                            recRefreshToken++
+                                                        }
+                                                    },
+                                                    modifier = Modifier.size(26.dp),
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.Delete,
+                                                        contentDescription = "Delete cached list",
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(15.dp),
+                                                    )
+                                                }
+                                                Icon(
+                                                    imageVector = if (isExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                                    contentDescription = null,
+                                                    tint = accent,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+
+                                            if (isExpanded) {
+                                                HorizontalDivider(color = cardBorder, thickness = 0.5.dp)
+                                                if (filteredBucketItems.isEmpty()) {
+                                                    Text(
+                                                        text = "No matching entries in this list.",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                                    )
+                                                } else {
+                                                    Column(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                                                    ) {
+                                                        filteredBucketItems.forEach { rec ->
+                                                            val chCount = cacheEntries[ChapterCountCache.onlineKey(rec.sourceId, rec.sManga.url)]?.chapterCount
+                                                            val isNov = rec.isNovel || (sourceMetaMap[rec.sourceId]?.second == true)
+                                                            val badgeAccent = if (isNov) novelAccent else accent
+                                                            Row(
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth()
+                                                                    .clip(RoundedCornerShape(4.dp))
+                                                                    .clickable(enabled = onClickManga != null) {
+                                                                        openCachedOnline(
+                                                                            rec.sourceId,
+                                                                            isNov,
+                                                                            rec.sManga.url,
+                                                                            rec.sManga.title,
+                                                                            rec.sManga.thumbnail_url,
+                                                                            rec.sManga.genre,
+                                                                        )
+                                                                    }
+                                                                    .padding(vertical = 2.dp),
+                                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                            ) {
+                                                                Text(
+                                                                    text = "${if (isNov) "[N] " else ""}${rec.sManga.title}",
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis,
+                                                                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                                                )
+                                                                Text(
+                                                                    text = buildString {
+                                                                        append(rec.sourceName)
+                                                                        if (chCount != null) append(" • ").append(chCount).append("ch")
+                                                                    },
+                                                                    fontSize = 10.sp,
+                                                                    color = badgeAccent,
+                                                                    maxLines = 1,
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                        ) {
+                            TextButton(
+                                onClick = {
+                                    if (!confirmClearRecs) {
+                                        confirmClearRecs = true
+                                    } else {
+                                        confirmClearRecs = false
+                                        scope.launch(Dispatchers.IO) {
+                                            RecommendationCache.clearAll(context)
+                                            recRefreshToken++
+                                        }
+                                    }
+                                },
+                            ) {
+                                Text(
+                                    text = if (confirmClearRecs) "Confirm Clear?" else "Clear Rec Cache",
+                                    color = Color(0xFFEF4444),
+                                )
+                            }
                         }
                     }
                 }

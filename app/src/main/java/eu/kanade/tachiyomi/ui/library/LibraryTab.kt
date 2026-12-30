@@ -682,6 +682,7 @@ data object LibraryTab : Tab {
                     onOpenNavBarStyle = HomeScreen::openNavBarStyleDialog,
                     activeCategoryManga = activeCategoryMangaList,
                     allLibraryManga = state.hubLibraryManga,
+                    onClickManga = { navigator.push(MangaScreen(it)) },
                 )
             }
             is LibraryViewModel.Dialog.ChangeLibrary -> {
