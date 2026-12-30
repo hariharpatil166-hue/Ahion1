@@ -80,7 +80,9 @@ import eu.kanade.presentation.library.components.CategoryBackgroundPickerDialog
 import eu.kanade.presentation.library.components.LibraryQuickEffectsSection
 import eu.kanade.presentation.library.components.LibraryRadialPrefs
 import eu.kanade.presentation.manga.components.RecommendationPrefs
+import eu.kanade.presentation.manga.components.OfflineCacheViewerDialog
 import eu.kanade.presentation.manga.components.RecommendationSettingsDialog
+import eu.kanade.tachiyomi.data.cache.ChapterCountCache
 import eu.kanade.tachiyomi.ui.theme.LibraryUiPresetStore
 import tachiyomi.domain.library.model.LibraryManga
 import eu.kanade.tachiyomi.ui.library.LibrarySettingsViewModel
@@ -129,6 +131,7 @@ fun LibrarySettingsDialog(
     onToggleGenreBlend: (() -> Unit)? = null,
     onOpenNavBarStyle: (() -> Unit)? = null,
     activeCategoryManga: List<LibraryManga> = emptyList(),
+    allLibraryManga: List<LibraryManga> = activeCategoryManga,
 ) {
     TabbedDialog(
         onDismissRequest = onDismissRequest,
@@ -185,6 +188,7 @@ fun LibrarySettingsDialog(
                         0 -> FilterPage(
                             category = category,
                             viewModel = viewModel,
+                            allLibraryManga = allLibraryManga,
                             allCategories = allCategories,
                             crossLibraryCategoryId = crossLibraryCategoryId,
                             statusFilter = statusFilter,
@@ -269,6 +273,7 @@ fun LibrarySettingsDialog(
 private fun ColumnScope.FilterPage(
     category: Category? = null,
     viewModel: LibrarySettingsViewModel,
+    allLibraryManga: List<LibraryManga> = emptyList(),
     allCategories: List<Category> = emptyList(),
     crossLibraryCategoryId: Long? = null,
     statusFilter: Int? = null,
@@ -417,9 +422,22 @@ private fun ColumnScope.FilterPage(
         onClick = { viewModel.toggleFilter(LibraryPreferences::filterNovel) },
     )
 
+    LaunchedEffect(Unit) {
+        ChapterCountCache.ensureLoaded(radialContext)
+    }
     val filterChapterCount by viewModel.libraryPreferences.filterChapterCount().collectAsState()
     val chapterCountThreshold by viewModel.libraryPreferences.filterChapterCountThreshold.collectAsState()
+    val chapterCacheEntries by ChapterCountCache.entries.collectAsState()
+    val chapterCacheFetching by ChapterCountCache.isFetchingOnline.collectAsState()
+    val chapterCacheProgress by ChapterCountCache.fetchProgressText.collectAsState()
     var thresholdText by remember { mutableStateOf(chapterCountThreshold.toString()) }
+    LaunchedEffect(chapterCountThreshold) {
+        if (thresholdText.toIntOrNull() != chapterCountThreshold) {
+            thresholdText = chapterCountThreshold.toString()
+        }
+    }
+    var showOfflineCacheDialog by remember { mutableStateOf(false) }
+
     TriStateItem(
         label = when (filterChapterCount) {
             TriState.ENABLED_IS -> "Chapters ≥ $chapterCountThreshold"
@@ -434,7 +452,7 @@ private fun ColumnScope.FilterPage(
             value = thresholdText,
             onValueChange = { value ->
                 thresholdText = value
-                value.toIntOrNull()?.takeIf { it > 0 }?.let {
+                value.toIntOrNull()?.takeIf { it >= 0 }?.let {
                     viewModel.libraryPreferences.filterChapterCountThreshold.set(it)
                 }
             },
@@ -444,6 +462,38 @@ private fun ColumnScope.FilterPage(
                 .padding(horizontal = 16.dp),
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+        )
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = TabbedDialogPaddings.Horizontal, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        FilterChip(
+            selected = false,
+            onClick = { showOfflineCacheDialog = true },
+            label = {
+                Text("Offline Cache (${chapterCacheEntries.size})")
+            },
+        )
+        Text(
+            text = if (chapterCacheFetching && chapterCacheProgress.isNotBlank()) {
+                chapterCacheProgress
+            } else {
+                "7-day weekly • 1/s"
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = if (chapterCacheFetching) switchAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+    if (showOfflineCacheDialog) {
+        OfflineCacheViewerDialog(
+            libraryManga = allLibraryManga,
+            onDismissRequest = { showOfflineCacheDialog = false },
         )
     }
 

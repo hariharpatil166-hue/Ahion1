@@ -6,6 +6,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -32,6 +33,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
@@ -59,6 +61,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -427,6 +430,73 @@ private fun MangaScreenSmallImpl(
         )
     }
 
+    val statusOverrides by FilteredLibraryStore.entryStatusOverrides.collectAsState()
+    val manualStatus = statusOverrides[state.manga.id]
+    val mangaEffectOverride = mangaEffects[state.manga.id]
+    val customBackdrops by MangaBackdropStore.customBackdrops.collectAsState()
+    val customBackdropPath = customBackdrops[state.manga.id]
+    val allLibraries by FilteredLibraryStore.libraries.collectAsState()
+    val excludedDefaultIds by FilteredLibraryStore.excludedFromDefaultIds.collectAsState()
+    val customLibraryEntries by FilteredLibraryStore.customLibraryEntries.collectAsState()
+    val unlockedSecret by FilteredLibraryStore.unlockedSecretSession.collectAsState()
+    val membershipVersion by FilteredLibraryStore.membershipVersion.collectAsState()
+    val visibleLibraries = remember(allLibraries, unlockedSecret) {
+        if (unlockedSecret) allLibraries else allLibraries.filterNot { it.isSecret }
+    }
+    val assignedLibraryIds = remember(
+        state.manga.id,
+        excludedDefaultIds,
+        customLibraryEntries,
+        membershipVersion,
+    ) {
+        FilteredLibraryStore.getLibraryIdsForEntry(state.manga.id)
+    }
+    val assignedVisibleLibraries = remember(visibleLibraries, assignedLibraryIds) {
+        visibleLibraries.filter { it.id in assignedLibraryIds }
+    }
+    val initialVisibleLibraryIds = remember(assignedVisibleLibraries) {
+        assignedVisibleLibraries.mapTo(HashSet()) { it.id }
+    }
+    val libraryChipLabel = remember(state.manga.favorite, assignedVisibleLibraries) {
+        when {
+            !state.manga.favorite -> "Library"
+            assignedVisibleLibraries.isEmpty() -> "Lib: None"
+            assignedVisibleLibraries.size == 1 -> assignedVisibleLibraries.first().name
+            else -> "${assignedVisibleLibraries.first().name} +${assignedVisibleLibraries.size - 1}"
+        }
+    }
+    val categoryChipLabel = remember(state.manga.favorite, state.categories) {
+        val userCats = state.categories.filterNot { it.isSystemCategory }
+        when {
+            !state.manga.favorite -> "Category"
+            userCats.isEmpty() -> "Cat: Default"
+            userCats.size == 1 -> userCats.first().name
+            else -> "Cat: ${userCats.size}"
+        }
+    }
+    val effectMenuLabel = when {
+        mangaEffectOverride != null && resolvedEffect == AmbientEffectType.NONE -> "FX: Off"
+        resolvedEffect != AmbientEffectType.NONE -> "FX: ${resolvedEffect.label}"
+        else -> "FX: None"
+    }
+    val backdropMenuLabel = if (customBackdropPath != null) "BG: Custom" else "BG"
+
+    var showStatusDialog by remember { mutableStateOf(false) }
+    var showEffectDialog by remember { mutableStateOf(false) }
+    var showBgDialog by remember { mutableStateOf(false) }
+    var showLibraryDialog by remember { mutableStateOf(false) }
+    val backdropScope = rememberCoroutineScope()
+    val pickBackdropLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent(),
+    ) { uri ->
+        if (uri != null) {
+            backdropScope.launch {
+                val ok = MangaBackdropStore.setCustomBackdrop(context, state.manga.id, uri)
+                if (ok) context.toast("Background updated")
+            }
+        }
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
         topBar = {
@@ -468,6 +538,10 @@ private fun MangaScreenSmallImpl(
                 onClickScrollToTop = scrollActions.toTop,
                 onClickScrollToLastRead = scrollActions.toNextUnread,
                 onClickScrollToBottom = scrollActions.toBottom,
+                effectLabel = effectMenuLabel,
+                onClickEffect = { showEffectDialog = true },
+                backdropLabel = backdropMenuLabel,
+                onClickBackdrop = { showBgDialog = true },
                 actionModeCounter = state.selectedChapters.size,
                 onCancelActionMode = { onAllChapterSelected(false) },
                 onSelectAll = { onAllChapterSelected(true) },
@@ -514,8 +588,6 @@ private fun MangaScreenSmallImpl(
         },
     ) { contentPadding ->
         val topPadding = contentPadding.calculateTopPadding()
-        val customBackdrops by MangaBackdropStore.customBackdrops.collectAsState()
-        val customBackdropPath = customBackdrops[state.manga.id]
         val genreBlendEnabled by CinematicUiStore.genreBlendEnabled.collectAsState()
         val screenBg = MaterialTheme.colorScheme.background
 
@@ -598,25 +670,8 @@ private fun MangaScreenSmallImpl(
                         key = MangaScreenItem.INFO_BOX,
                         contentType = MangaScreenItem.INFO_BOX,
                     ) {
-                        val statusOverrides by FilteredLibraryStore.entryStatusOverrides.collectAsState()
-                        val manualStatus = statusOverrides[state.manga.id]
-                        val mangaEffectOverride = mangaEffects[state.manga.id]
                         val displayManga = remember(state.manga, manualStatus) {
                             if (manualStatus != null) state.manga.copy(status = manualStatus.toLong()) else state.manga
-                        }
-                        var showStatusDialog by remember { mutableStateOf(false) }
-                        var showEffectDialog by remember { mutableStateOf(false) }
-                        var showBgDialog by remember { mutableStateOf(false) }
-                        val backdropScope = rememberCoroutineScope()
-                        val pickBackdropLauncher = rememberLauncherForActivityResult(
-                            contract = ActivityResultContracts.GetContent(),
-                        ) { uri ->
-                            if (uri != null) {
-                                backdropScope.launch {
-                                    val ok = MangaBackdropStore.setCustomBackdrop(context, state.manga.id, uri)
-                                    if (ok) context.toast("Background updated")
-                                }
-                            }
                         }
 
                         Column {
@@ -635,52 +690,23 @@ private fun MangaScreenSmallImpl(
                             MangaManualStatusRow(
                                 websiteStatus = state.manga.status.toInt(),
                                 manualStatus = manualStatus,
-                                activeEffect = resolvedEffect,
-                                isMangaEffectOverride = mangaEffectOverride != null,
-                                hasCustomBackdrop = customBackdropPath != null,
+                                libraryLabel = libraryChipLabel,
+                                categoryLabel = categoryChipLabel,
                                 onStatusClick = { showStatusDialog = true },
-                                onEffectClick = { showEffectDialog = true },
-                                onBackdropClick = { showBgDialog = true },
-                            )
-                        }
-
-                        if (showBgDialog) {
-                            MangaBackdropPickerDialog(
-                                hasCustomBackdrop = customBackdropPath != null,
-                                onPickImage = {
-                                    showBgDialog = false
-                                    pickBackdropLauncher.launch("image/*")
+                                onLibraryClick = {
+                                    if (state.manga.favorite) {
+                                        showLibraryDialog = true
+                                    } else {
+                                        context.toast("Add to library first")
+                                    }
                                 },
-                                onResetDefault = {
-                                    MangaBackdropStore.clearCustomBackdrop(context, state.manga.id)
-                                    showBgDialog = false
-                                    context.toast("Reset to default cover")
+                                onCategoryClick = {
+                                    if (onEditCategoryClicked != null) {
+                                        onEditCategoryClicked()
+                                    } else {
+                                        context.toast("Add to library first")
+                                    }
                                 },
-                                onDismiss = { showBgDialog = false },
-                            )
-                        }
-
-                        if (showStatusDialog) {
-                            MangaManualStatusDialog(
-                                websiteStatus = state.manga.status.toInt(),
-                                currentOverride = manualStatus,
-                                onDismiss = { showStatusDialog = false },
-                                onSelect = { chosen ->
-                                    FilteredLibraryStore.setEntryStatusOverrides(context, setOf(state.manga.id), chosen)
-                                    showStatusDialog = false
-                                },
-                            )
-                        }
-                        if (showEffectDialog) {
-                            AmbientEffectPickerDialog(
-                                title = "Ambient Effect",
-                                subtitle = state.manga.title,
-                                selected = mangaEffectOverride,
-                                allowInherit = true,
-                                onSelect = { chosen ->
-                                    AmbientEffectStore.setMangaEffect(context, state.manga.id, chosen)
-                                },
-                                onDismiss = { showEffectDialog = false },
                             )
                         }
                     }
@@ -778,6 +804,63 @@ private fun MangaScreenSmallImpl(
         intensity = effectIntensity,
         modifier = Modifier.fillMaxSize(),
     )
+    }
+    if (showBgDialog) {
+        MangaBackdropPickerDialog(
+            hasCustomBackdrop = customBackdropPath != null,
+            onPickImage = {
+                showBgDialog = false
+                pickBackdropLauncher.launch("image/*")
+            },
+            onResetDefault = {
+                MangaBackdropStore.clearCustomBackdrop(context, state.manga.id)
+                showBgDialog = false
+                context.toast("Reset to default cover")
+            },
+            onDismiss = { showBgDialog = false },
+        )
+    }
+    if (showStatusDialog) {
+        MangaManualStatusDialog(
+            websiteStatus = state.manga.status.toInt(),
+            currentOverride = manualStatus,
+            onDismiss = { showStatusDialog = false },
+            onSelect = { chosen ->
+                FilteredLibraryStore.setEntryStatusOverrides(context, setOf(state.manga.id), chosen)
+                showStatusDialog = false
+            },
+        )
+    }
+    if (showEffectDialog) {
+        AmbientEffectPickerDialog(
+            title = "Ambient Effect",
+            subtitle = state.manga.title,
+            selected = mangaEffectOverride,
+            allowInherit = true,
+            onSelect = { chosen ->
+                AmbientEffectStore.setMangaEffect(context, state.manga.id, chosen)
+            },
+            onDismiss = { showEffectDialog = false },
+        )
+    }
+    if (showLibraryDialog) {
+        MangaLibraryPickerDialog(
+            libraries = visibleLibraries,
+            initialSelectedIds = initialVisibleLibraryIds,
+            onSave = { addIds, removeIds ->
+                if (addIds.isNotEmpty() || removeIds.isNotEmpty()) {
+                    FilteredLibraryStore.updateEntriesLibraries(
+                        context = context,
+                        ids = setOf(state.manga.id),
+                        addLibraryIds = addIds,
+                        removeLibraryIds = removeIds,
+                    )
+                    context.toast("Updated libraries")
+                }
+                showLibraryDialog = false
+            },
+            onDismiss = { showLibraryDialog = false },
+        )
     }
 }
 
@@ -903,6 +986,73 @@ fun MangaScreenLargeImpl(
         )
     }
 
+    val statusOverrides by FilteredLibraryStore.entryStatusOverrides.collectAsState()
+    val manualStatus = statusOverrides[state.manga.id]
+    val mangaEffectOverride = mangaEffects[state.manga.id]
+    val customBackdrops by MangaBackdropStore.customBackdrops.collectAsState()
+    val customBackdropPath = customBackdrops[state.manga.id]
+    val allLibraries by FilteredLibraryStore.libraries.collectAsState()
+    val excludedDefaultIds by FilteredLibraryStore.excludedFromDefaultIds.collectAsState()
+    val customLibraryEntries by FilteredLibraryStore.customLibraryEntries.collectAsState()
+    val unlockedSecret by FilteredLibraryStore.unlockedSecretSession.collectAsState()
+    val membershipVersion by FilteredLibraryStore.membershipVersion.collectAsState()
+    val visibleLibraries = remember(allLibraries, unlockedSecret) {
+        if (unlockedSecret) allLibraries else allLibraries.filterNot { it.isSecret }
+    }
+    val assignedLibraryIds = remember(
+        state.manga.id,
+        excludedDefaultIds,
+        customLibraryEntries,
+        membershipVersion,
+    ) {
+        FilteredLibraryStore.getLibraryIdsForEntry(state.manga.id)
+    }
+    val assignedVisibleLibraries = remember(visibleLibraries, assignedLibraryIds) {
+        visibleLibraries.filter { it.id in assignedLibraryIds }
+    }
+    val initialVisibleLibraryIds = remember(assignedVisibleLibraries) {
+        assignedVisibleLibraries.mapTo(HashSet()) { it.id }
+    }
+    val libraryChipLabel = remember(state.manga.favorite, assignedVisibleLibraries) {
+        when {
+            !state.manga.favorite -> "Library"
+            assignedVisibleLibraries.isEmpty() -> "Lib: None"
+            assignedVisibleLibraries.size == 1 -> assignedVisibleLibraries.first().name
+            else -> "${assignedVisibleLibraries.first().name} +${assignedVisibleLibraries.size - 1}"
+        }
+    }
+    val categoryChipLabel = remember(state.manga.favorite, state.categories) {
+        val userCats = state.categories.filterNot { it.isSystemCategory }
+        when {
+            !state.manga.favorite -> "Category"
+            userCats.isEmpty() -> "Cat: Default"
+            userCats.size == 1 -> userCats.first().name
+            else -> "Cat: ${userCats.size}"
+        }
+    }
+    val effectMenuLabel = when {
+        mangaEffectOverride != null && resolvedEffect == AmbientEffectType.NONE -> "FX: Off"
+        resolvedEffect != AmbientEffectType.NONE -> "FX: ${resolvedEffect.label}"
+        else -> "FX: None"
+    }
+    val backdropMenuLabel = if (customBackdropPath != null) "BG: Custom" else "BG"
+
+    var showStatusDialog by remember { mutableStateOf(false) }
+    var showEffectDialog by remember { mutableStateOf(false) }
+    var showBgDialog by remember { mutableStateOf(false) }
+    var showLibraryDialog by remember { mutableStateOf(false) }
+    val backdropScope = rememberCoroutineScope()
+    val pickBackdropLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent(),
+    ) { uri ->
+        if (uri != null) {
+            backdropScope.launch {
+                val ok = MangaBackdropStore.setCustomBackdrop(context, state.manga.id, uri)
+                if (ok) context.toast("Background updated")
+            }
+        }
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
         topBar = {
@@ -931,6 +1081,10 @@ fun MangaScreenLargeImpl(
                 onClickScrollToTop = scrollActions.toTop,
                 onClickScrollToLastRead = scrollActions.toNextUnread,
                 onClickScrollToBottom = scrollActions.toBottom,
+                effectLabel = effectMenuLabel,
+                onClickEffect = { showEffectDialog = true },
+                backdropLabel = backdropMenuLabel,
+                onClickBackdrop = { showBgDialog = true },
                 onCancelActionMode = { onAllChapterSelected(false) },
                 actionModeCounter = state.selectedChapters.size,
                 onSelectAll = { onAllChapterSelected(true) },
@@ -981,8 +1135,6 @@ fun MangaScreenLargeImpl(
             )
         },
     ) { contentPadding ->
-        val customBackdrops by MangaBackdropStore.customBackdrops.collectAsState()
-        val customBackdropPath = customBackdrops[state.manga.id]
         val genreBlendEnabled by CinematicUiStore.genreBlendEnabled.collectAsState()
         val screenBg = MaterialTheme.colorScheme.background
         val backdropModel: Any = remember(customBackdropPath, state.manga.id, state.manga.thumbnailUrl, state.manga.coverLastModified) {
@@ -1047,25 +1199,8 @@ fun MangaScreenLargeImpl(
                             .verticalScroll(rememberScrollState())
                             .padding(bottom = contentPadding.calculateBottomPadding()),
                     ) {
-                        val statusOverrides by FilteredLibraryStore.entryStatusOverrides.collectAsState()
-                        val manualStatus = statusOverrides[state.manga.id]
-                        val mangaEffectOverride = mangaEffects[state.manga.id]
                         val displayManga = remember(state.manga, manualStatus) {
                             if (manualStatus != null) state.manga.copy(status = manualStatus.toLong()) else state.manga
-                        }
-                        var showStatusDialog by remember { mutableStateOf(false) }
-                        var showEffectDialog by remember { mutableStateOf(false) }
-                        var showBgDialog by remember { mutableStateOf(false) }
-                        val backdropScope = rememberCoroutineScope()
-                        val pickBackdropLauncher = rememberLauncherForActivityResult(
-                            contract = ActivityResultContracts.GetContent(),
-                        ) { uri ->
-                            if (uri != null) {
-                                backdropScope.launch {
-                                    val ok = MangaBackdropStore.setCustomBackdrop(context, state.manga.id, uri)
-                                    if (ok) context.toast("Background updated")
-                                }
-                            }
                         }
 
                         MangaInfoBox(
@@ -1082,51 +1217,24 @@ fun MangaScreenLargeImpl(
                         MangaManualStatusRow(
                             websiteStatus = state.manga.status.toInt(),
                             manualStatus = manualStatus,
-                            activeEffect = resolvedEffect,
-                            isMangaEffectOverride = mangaEffectOverride != null,
-                            hasCustomBackdrop = customBackdropPath != null,
+                            libraryLabel = libraryChipLabel,
+                            categoryLabel = categoryChipLabel,
                             onStatusClick = { showStatusDialog = true },
-                            onEffectClick = { showEffectDialog = true },
-                            onBackdropClick = { showBgDialog = true },
+                            onLibraryClick = {
+                                if (state.manga.favorite) {
+                                    showLibraryDialog = true
+                                } else {
+                                    context.toast("Add to library first")
+                                }
+                            },
+                            onCategoryClick = {
+                                if (onEditCategoryClicked != null) {
+                                    onEditCategoryClicked()
+                                } else {
+                                    context.toast("Add to library first")
+                                }
+                            },
                         )
-                        if (showBgDialog) {
-                            MangaBackdropPickerDialog(
-                                hasCustomBackdrop = customBackdropPath != null,
-                                onPickImage = {
-                                    showBgDialog = false
-                                    pickBackdropLauncher.launch("image/*")
-                                },
-                                onResetDefault = {
-                                    MangaBackdropStore.clearCustomBackdrop(context, state.manga.id)
-                                    showBgDialog = false
-                                    context.toast("Reset to default cover")
-                                },
-                                onDismiss = { showBgDialog = false },
-                            )
-                        }
-                        if (showStatusDialog) {
-                            MangaManualStatusDialog(
-                                websiteStatus = state.manga.status.toInt(),
-                                currentOverride = manualStatus,
-                                onDismiss = { showStatusDialog = false },
-                                onSelect = { chosen ->
-                                    FilteredLibraryStore.setEntryStatusOverrides(context, setOf(state.manga.id), chosen)
-                                    showStatusDialog = false
-                                },
-                            )
-                        }
-                        if (showEffectDialog) {
-                            AmbientEffectPickerDialog(
-                                title = "Ambient Effect",
-                                subtitle = state.manga.title,
-                                selected = mangaEffectOverride,
-                                allowInherit = true,
-                                onSelect = { chosen ->
-                                    AmbientEffectStore.setMangaEffect(context, state.manga.id, chosen)
-                                },
-                                onDismiss = { showEffectDialog = false },
-                            )
-                        }
                         MangaActionRow(
                             favorite = state.manga.favorite,
                             trackingCount = state.trackingCount,
@@ -1220,6 +1328,63 @@ fun MangaScreenLargeImpl(
         intensity = effectIntensity,
         modifier = Modifier.fillMaxSize(),
     )
+    }
+    if (showBgDialog) {
+        MangaBackdropPickerDialog(
+            hasCustomBackdrop = customBackdropPath != null,
+            onPickImage = {
+                showBgDialog = false
+                pickBackdropLauncher.launch("image/*")
+            },
+            onResetDefault = {
+                MangaBackdropStore.clearCustomBackdrop(context, state.manga.id)
+                showBgDialog = false
+                context.toast("Reset to default cover")
+            },
+            onDismiss = { showBgDialog = false },
+        )
+    }
+    if (showStatusDialog) {
+        MangaManualStatusDialog(
+            websiteStatus = state.manga.status.toInt(),
+            currentOverride = manualStatus,
+            onDismiss = { showStatusDialog = false },
+            onSelect = { chosen ->
+                FilteredLibraryStore.setEntryStatusOverrides(context, setOf(state.manga.id), chosen)
+                showStatusDialog = false
+            },
+        )
+    }
+    if (showEffectDialog) {
+        AmbientEffectPickerDialog(
+            title = "Ambient Effect",
+            subtitle = state.manga.title,
+            selected = mangaEffectOverride,
+            allowInherit = true,
+            onSelect = { chosen ->
+                AmbientEffectStore.setMangaEffect(context, state.manga.id, chosen)
+            },
+            onDismiss = { showEffectDialog = false },
+        )
+    }
+    if (showLibraryDialog) {
+        MangaLibraryPickerDialog(
+            libraries = visibleLibraries,
+            initialSelectedIds = initialVisibleLibraryIds,
+            onSave = { addIds, removeIds ->
+                if (addIds.isNotEmpty() || removeIds.isNotEmpty()) {
+                    FilteredLibraryStore.updateEntriesLibraries(
+                        context = context,
+                        ids = setOf(state.manga.id),
+                        addLibraryIds = addIds,
+                        removeLibraryIds = removeIds,
+                    )
+                    context.toast("Updated libraries")
+                }
+                showLibraryDialog = false
+            },
+            onDismiss = { showLibraryDialog = false },
+        )
     }
 }
 
@@ -1458,27 +1623,21 @@ private fun onChapterItemClick(
 private fun MangaManualStatusRow(
     websiteStatus: Int,
     manualStatus: Int?,
-    activeEffect: AmbientEffectType = AmbientEffectType.NONE,
-    isMangaEffectOverride: Boolean = false,
-    hasCustomBackdrop: Boolean = false,
+    libraryLabel: String,
+    categoryLabel: String,
     onStatusClick: () -> Unit,
-    onEffectClick: () -> Unit = {},
-    onBackdropClick: () -> Unit = {},
+    onLibraryClick: () -> Unit,
+    onCategoryClick: () -> Unit,
 ) {
     val statusText = if (manualStatus != null) {
         "Status: ${statusLabel(manualStatus)}"
     } else {
         "Status: ${statusLabel(websiteStatus)}"
     }
-    val effectText = when {
-        isMangaEffectOverride && activeEffect == AmbientEffectType.NONE -> "FX: Off"
-        activeEffect != AmbientEffectType.NONE -> "FX: ${activeEffect.label}"
-        else -> "FX: None"
-    }
-    val bgText = if (hasCustomBackdrop) "BG: Custom" else "BG"
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1489,28 +1648,101 @@ private fun MangaManualStatusRow(
                 Text(
                     text = statusText,
                     style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             },
         )
         AssistChip(
-            onClick = onEffectClick,
+            onClick = onLibraryClick,
             label = {
                 Text(
-                    text = effectText,
+                    text = libraryLabel,
                     style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             },
         )
         AssistChip(
-            onClick = onBackdropClick,
+            onClick = onCategoryClick,
             label = {
                 Text(
-                    text = bgText,
+                    text = categoryLabel,
                     style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             },
         )
     }
+}
+
+@Composable
+private fun MangaLibraryPickerDialog(
+    libraries: List<eu.kanade.tachiyomi.ui.library.LibraryViewModel.CustomLibrary>,
+    initialSelectedIds: Set<Int>,
+    onSave: (addIds: Set<Int>, removeIds: Set<Int>) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var selectedIds by remember(initialSelectedIds) { mutableStateOf(initialSelectedIds) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Assign Libraries") },
+        text = {
+            if (libraries.isEmpty()) {
+                Text(
+                    text = "No libraries available.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    libraries.forEach { lib ->
+                        val checked = lib.id in selectedIds
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    selectedIds = if (checked) selectedIds - lib.id else selectedIds + lib.id
+                                }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(
+                                checked = checked,
+                                onCheckedChange = { isChecked ->
+                                    selectedIds = if (isChecked) selectedIds + lib.id else selectedIds - lib.id
+                                },
+                            )
+                            Text(
+                                text = if (lib.isSecret) "${lib.name} (Secret)" else lib.name,
+                                style = MaterialTheme.typography.bodyLarge,
+                                modifier = Modifier.padding(start = 8.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val toAdd = selectedIds - initialSelectedIds
+                    val toRemove = initialSelectedIds - selectedIds
+                    onSave(toAdd, toRemove)
+                },
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
 }
 
 @Composable

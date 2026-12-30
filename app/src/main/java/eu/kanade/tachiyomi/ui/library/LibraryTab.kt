@@ -214,13 +214,25 @@ data object LibraryTab : Tab {
             state.statusFilter == null &&
             !state.rankedOnly &&
             state.hubLibraryManga.isNotEmpty()
-        val categoryMangaFor: (Category) -> List<LibraryManga> = remember(state.libraryData, state.hubLibraryManga, state.displayedCategories) {
+        val categoryMangaFor: (Category) -> List<LibraryManga> = remember(
+            state.libraryData,
+            state.hubLibraryManga,
+            state.displayedCategories,
+            state.activeLibrary,
+            state.crossLibraryCategoryId,
+            state.unlockedSecretSession,
+        ) {
             { cat ->
                 state.getItemsForCategory(cat)
                     .map { it.libraryManga }
                     .ifEmpty {
-                        state.hubLibraryManga.filter {
-                            cat.id in it.categories || (cat.isSystemCategory && it.categories.isEmpty())
+                        state.hubLibraryManga.filter { m ->
+                            val libOk = if (state.crossLibraryCategoryId != null) {
+                                !FilteredLibraryStore.isEntryInAnySecretLibrary(m.id) || state.unlockedSecretSession
+                            } else {
+                                FilteredLibraryStore.isEntryInLibrary(m.id, state.activeLibrary, state.unlockedSecretSession)
+                            }
+                            libOk && (cat.id in m.categories || (cat.isSystemCategory && m.categories.isEmpty()))
                         }
                     }
             }
@@ -669,6 +681,7 @@ data object LibraryTab : Tab {
                     onToggleGenreBlend = { CinematicUiStore.setGenreBlendEnabled(context, !genreBlendEnabled) },
                     onOpenNavBarStyle = HomeScreen::openNavBarStyleDialog,
                     activeCategoryManga = activeCategoryMangaList,
+                    allLibraryManga = state.hubLibraryManga,
                 )
             }
             is LibraryViewModel.Dialog.ChangeLibrary -> {

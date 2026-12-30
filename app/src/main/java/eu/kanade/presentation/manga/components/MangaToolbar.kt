@@ -62,6 +62,10 @@ fun MangaToolbar(
     onClickScrollToTop: (() -> Unit)? = null,
     onClickScrollToLastRead: (() -> Unit)? = null,
     onClickScrollToBottom: (() -> Unit)? = null,
+    effectLabel: String = "FX",
+    onClickEffect: (() -> Unit)? = null,
+    backdropLabel: String = "BG",
+    onClickBackdrop: (() -> Unit)? = null,
 
     // For action mode
     actionModeCounter: Int,
@@ -197,6 +201,22 @@ fun MangaToolbar(
                             AppBar.OverflowAction(
                                 title = stringResource(MR.strings.action_edit_categories),
                                 onClick = onClickEditCategory,
+                            ),
+                        )
+                    }
+                    if (onClickEffect != null) {
+                        add(
+                            AppBar.OverflowAction(
+                                title = effectLabel,
+                                onClick = onClickEffect,
+                            ),
+                        )
+                    }
+                    if (onClickBackdrop != null) {
+                        add(
+                            AppBar.OverflowAction(
+                                title = backdropLabel,
+                                onClick = onClickBackdrop,
                             ),
                         )
                     }

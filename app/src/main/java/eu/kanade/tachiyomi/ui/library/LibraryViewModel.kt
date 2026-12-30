@@ -29,6 +29,7 @@ import eu.kanade.domain.manga.interactor.UpdateManga
 import eu.kanade.domain.manga.model.toSManga
 import eu.kanade.presentation.library.components.LibraryToolbarTitle
 import eu.kanade.presentation.manga.DownloadAction
+import eu.kanade.tachiyomi.data.cache.ChapterCountCache
 import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
@@ -206,6 +207,16 @@ class LibraryViewModel(
 
     // Tracks are only used by tracker filters and the tracker score sort, and loading every track is slow on
     // large libraries
+    private val typedHubLibraryManga: Flow<List<LibraryManga>> = getLibraryManga.subscribe()
+        .map { all ->
+            when (type) {
+                LibraryType.All -> all
+                LibraryType.Manga -> all.filter { !it.manga.isNovel }
+                LibraryType.Novel -> all.filter { it.manga.isNovel }
+            }
+        }
+        .shareIn(viewModelScope, SharingStarted.Eagerly, replay = 1)
+
     private val tracks = combine(getCategories.subscribe(), getTrackingFiltersFlow()) { categories, trackingFilters ->
         trackingFilters.values.any { it != TriState.DISABLED } ||
             categories.any { it.sort.type == LibrarySort.Type.TrackerMean }
@@ -240,6 +251,7 @@ class LibraryViewModel(
 
     init {
         FilteredLibraryStore.ensureLoaded(appContext)
+        ChapterCountCache.ensureLoaded(appContext)
         combine(
             combine(
                 FilteredLibraryStore.activeLibrary,
@@ -302,16 +314,14 @@ class LibraryViewModel(
             }
             .launchIn(viewModelScope)
 
-        getLibraryManga.subscribe()
-            .map { all ->
-                when (type) {
-                    LibraryType.All -> all
-                    LibraryType.Manga -> all.filter { !it.manga.isNovel }
-                    LibraryType.Novel -> all.filter { it.manga.isNovel }
-                }
-            }
+        typedHubLibraryManga
             .onEach { typedManga ->
                 state.update { it.copy(hubLibraryManga = typedManga) }
+                if (typedManga.isNotEmpty()) {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        ChapterCountCache.syncFromLibrary(appContext, typedManga)
+                    }
+                }
             }
             .launchIn(viewModelScope)
 
@@ -395,7 +405,9 @@ class LibraryViewModel(
                 val filteredFavorites = favorites
                     .applyFilters(tracksMap, trackingFilters, itemPreferences)
 
-                val showSystemCategory = filteredFavorites.any { it.libraryManga.categories.contains(0L) }
+                val showSystemCategory = filteredFavorites.any {
+                    it.libraryManga.categories.isEmpty() || it.libraryManga.categories.contains(0L)
+                }
 
                 LibraryData(
                     isInitialized = !isLoading,
@@ -406,6 +418,8 @@ class LibraryViewModel(
                     loggedInTrackerIds = trackingFilters.keys,
                     sortByRank = itemPreferences.sortByRank,
                     entryRanks = itemPreferences.entryRanks,
+                    explicitAllowedCategoryIds = itemPreferences.libraryCategoryIds[itemPreferences.activeLibrary],
+                    crossLibraryCategoryId = itemPreferences.crossLibraryCategoryId,
                 )
             }
 
@@ -444,8 +458,14 @@ class LibraryViewModel(
                     }
                 }
                 .map { data ->
+                    val hideEmpty = data.crossLibraryCategoryId == null
                     data.favorites
-                        .applyGrouping(data.categories, data.showSystemCategory)
+                        .applyGrouping(
+                            categories = data.categories,
+                            showSystemCategory = data.showSystemCategory,
+                            hideEmptyCategories = hideEmpty,
+                            explicitAllowedCategoryIds = data.explicitAllowedCategoryIds,
+                        )
                         .applySort(
                             itemCache,
                             data.tracksMap,
@@ -636,10 +656,11 @@ class LibraryViewModel(
                     totalFlow.map { search to searchSourceIds(spec) }.retryPagedQuery("source search")
                 }.distinctUntilChanged(),
                 combine(tracks, getTrackingFiltersFlow(), ::Pair),
-                metaFlow,
-            ) { categories, prefs, searchAndSources, tracksAndFilters, meta ->
+                combine(metaFlow, typedHubLibraryManga, ::Pair),
+            ) { categories, prefs, searchAndSources, tracksAndFilters, metaAndHub ->
                 val (search, searchSourceIds) = searchAndSources
                 val (tracks, trackingFilters) = tracksAndFilters
+                val (meta, hubManga) = metaAndHub
                 pagedTracks.value = tracks
                 val inputs = PagedInputs(
                     prefs = prefs,
@@ -648,14 +669,71 @@ class LibraryViewModel(
                     tracks = tracks,
                     trackingFilters = trackingFilters,
                 )
-                val visible = categories.filter { meta.hasUncategorized || !it.isSystemCategory }
+                val allowedIds = prefs.libraryCategoryIds[prefs.activeLibrary]
+                val activeLibCatIds: Set<Long>? = if (
+                    prefs.crossLibraryCategoryId == null &&
+                    allowedIds == null &&
+                    hubManga.isNotEmpty()
+                ) {
+                    HashSet<Long>().apply {
+                        for (m in hubManga) {
+                            val inSecret = prefs.secretLibraryIds.any { secId ->
+                                m.id in prefs.customLibraryEntries[secId].orEmpty()
+                            }
+                            val inActiveLib = when {
+                                prefs.activeLibrary in prefs.secretLibraryIds ->
+                                    prefs.unlockedSecretSession && m.id in prefs.customLibraryEntries[prefs.activeLibrary].orEmpty()
+                                prefs.activeLibrary == 1 ->
+                                    (!inSecret || prefs.unlockedSecretSession) && m.id !in prefs.excludedFromDefaultLibraryIds
+                                else ->
+                                    (!inSecret || prefs.unlockedSecretSession) && m.id in prefs.customLibraryEntries[prefs.activeLibrary].orEmpty()
+                            }
+                            if (inActiveLib) {
+                                if (m.categories.isEmpty()) add(0L) else addAll(m.categories)
+                            }
+                        }
+                    }
+                } else {
+                    null
+                }
+                val hasUncategorizedInActive = when {
+                    prefs.crossLibraryCategoryId != null -> meta.hasUncategorized
+                    activeLibCatIds != null -> 0L in activeLibCatIds
+                    hubManga.isNotEmpty() -> hubManga.any { m ->
+                        val inSecret = prefs.secretLibraryIds.any { secId ->
+                            m.id in prefs.customLibraryEntries[secId].orEmpty()
+                        }
+                        val inActiveLib = when {
+                            prefs.activeLibrary in prefs.secretLibraryIds ->
+                                prefs.unlockedSecretSession && m.id in prefs.customLibraryEntries[prefs.activeLibrary].orEmpty()
+                            prefs.activeLibrary == 1 ->
+                                (!inSecret || prefs.unlockedSecretSession) && m.id !in prefs.excludedFromDefaultLibraryIds
+                            else ->
+                                (!inSecret || prefs.unlockedSecretSession) && m.id in prefs.customLibraryEntries[prefs.activeLibrary].orEmpty()
+                        }
+                        inActiveLib && (m.categories.isEmpty() || 0L in m.categories)
+                    }
+                    else -> meta.hasUncategorized
+                }
+                val visible = categories.filter { cat ->
+                    val systemOk = hasUncategorizedInActive || !cat.isSystemCategory
+                    val libOk = when {
+                        prefs.crossLibraryCategoryId != null -> true
+                        allowedIds != null -> cat.isSystemCategory || cat.id in allowedIds
+                        activeLibCatIds != null -> cat.id in activeLibCatIds
+                        else -> true
+                    }
+                    systemOk && libOk
+                }
                 PagedLibrary(
                     data = LibraryData(
                         isInitialized = true,
-                        showSystemCategory = meta.hasUncategorized,
+                        showSystemCategory = hasUncategorizedInActive,
                         categories = categories,
                         tracksMap = tracks,
                         loggedInTrackerIds = trackingFilters.keys,
+                        explicitAllowedCategoryIds = allowedIds,
+                        crossLibraryCategoryId = prefs.crossLibraryCategoryId,
                     ),
                     grouped = visible.associateWith { emptyList() },
                     plans = visible.associate { it.id to pagedPlan(it, inputs) },
@@ -784,7 +862,7 @@ class LibraryViewModel(
             filterBookmarked = prefs.filterBookmarked.toSpecInt(),
             filterCompleted = if (prefs.entryStatusOverrides.isEmpty()) prefs.filterCompleted.toSpecInt() else 0,
             filterIntervalCustom = if (prefs.skipOutsideReleasePeriod) prefs.filterIntervalCustom.toSpecInt() else 0,
-            filterChapterCount = prefs.filterChapterCount.toSpecInt(),
+            filterChapterCount = 0,
             filterChapterCountThreshold = prefs.filterChapterCountThreshold,
             excludedSourceIds = prefs.excludedExtensions.mapNotNull { it.toLongOrNull() },
             includedTags = sqlIncludedTags(prefs),
@@ -943,6 +1021,7 @@ class LibraryViewModel(
             prefs.secretLibraryIds.isNotEmpty() ||
             prefs.downloadedFilter != TriState.DISABLED ||
             prefs.filterNovel != TriState.DISABLED ||
+            prefs.filterChapterCount != TriState.DISABLED ||
             prefs.filterNoTags != TriState.DISABLED ||
             prefs.includedTags.isNotEmpty() ||
             prefs.excludedTags.isNotEmpty() ||
@@ -1276,9 +1355,15 @@ class LibraryViewModel(
                 true
             }
 
-            // Chapter count filter
+            // Chapter count filter (reads from weekly ChapterCountCache)
             val chapterCountPasses = applyFilter(preferences.filterChapterCount) {
-                it.libraryManga.totalChapters >= preferences.filterChapterCountThreshold
+                val cachedCount = ChapterCountCache.getEffectiveChapterCount(
+                    mangaId = it.id,
+                    sourceId = it.libraryManga.manga.source,
+                    url = it.libraryManga.manga.url,
+                    fallbackCount = it.libraryManga.totalChapters.toInt(),
+                )
+                cachedCount >= preferences.filterChapterCountThreshold
             }
             chapterCountPasses
         }
@@ -1292,6 +1377,8 @@ class LibraryViewModel(
     private fun List<LibraryItem>.applyGrouping(
         categories: List<Category>,
         showSystemCategory: Boolean,
+        hideEmptyCategories: Boolean = false,
+        explicitAllowedCategoryIds: Set<Long>? = null,
     ): Map<Category, List</* LibraryItem */ Long>> {
         val visibleCategories = ArrayList<Category>(categories.size)
         for (category in categories) {
@@ -1309,10 +1396,21 @@ class LibraryViewModel(
         }
 
         for (item in this) {
-            val categories = item.libraryManga.categories
-            for (categoryId in if (categories.size > 1) categories.distinct() else categories) {
+            val itemCategories = item.libraryManga.categories
+            val normalizedIds = when {
+                itemCategories.isEmpty() -> listOf(0L)
+                itemCategories.size > 1 -> itemCategories.distinct()
+                else -> itemCategories
+            }
+            for (categoryId in normalizedIds) {
                 val category = visibleCategoryById[categoryId] ?: continue
                 groupedItems[category]?.add(item.id)
+            }
+        }
+
+        if (hideEmptyCategories) {
+            groupedItems.entries.removeAll { (category, list) ->
+                list.isEmpty() && (explicitAllowedCategoryIds == null || category.id !in explicitAllowedCategoryIds)
             }
         }
 
@@ -1485,6 +1583,8 @@ class LibraryViewModel(
                 FilteredLibraryStore.statusFilter,
                 FilteredLibraryStore.unlockedSecretSession,
                 FilteredLibraryStore.libraries,
+                FilteredLibraryStore.libraryCategoryIds,
+                ChapterCountCache.cacheVersion,
             ) { arr -> arr },
         ) { first, second, third, libraryFilter ->
             ItemPreferences(
@@ -1510,6 +1610,11 @@ class LibraryViewModel(
                 tagCaseSensitive = third[5] as Boolean,
                 filterChapterCount = third[6] as TriState,
                 filterChapterCountThreshold = third[7] as Int,
+                chapterCountCacheVersion = if ((third[6] as TriState) != TriState.DISABLED) {
+                    libraryFilter[12] as Long
+                } else {
+                    0L
+                },
                 activeLibrary = libraryFilter[0] as Int,
                 excludedFromDefaultLibraryIds = @Suppress("UNCHECKED_CAST") (libraryFilter[1] as Set<Long>),
                 customLibraryEntries = @Suppress("UNCHECKED_CAST") (libraryFilter[2] as Map<Int, Set<Long>>),
@@ -1523,6 +1628,7 @@ class LibraryViewModel(
                 secretLibraryIds = @Suppress("UNCHECKED_CAST") (libraryFilter[10] as List<CustomLibrary>)
                     .filter { it.isSecret }
                     .mapTo(HashSet()) { it.id },
+                libraryCategoryIds = @Suppress("UNCHECKED_CAST") (libraryFilter[11] as Map<Int, Set<Long>>),
             )
         }
     }
@@ -2418,7 +2524,8 @@ class LibraryViewModel(
             val mangaList = state.value.selectedManga
 
             // Hide the default category because it has a different behavior than the ones from db.
-            val categories = state.value.displayedCategories.filter { it.id != 0L }
+            // Use allTypeCategories so hidden empty categories remain assignable.
+            val categories = state.value.allTypeCategories.filter { it.id != 0L }
 
             val perManga = mangaList.map { manga -> getCategories.await(manga.id).mapTo(HashSet()) { it.id } }
             val preselected = categories.toCommonCheckboxState({ it.id }, perManga)
@@ -2968,6 +3075,7 @@ class LibraryViewModel(
         val tagCaseSensitive: Boolean,
         val filterChapterCount: TriState = TriState.DISABLED,
         val filterChapterCountThreshold: Int = 10,
+        val chapterCountCacheVersion: Long = 0L,
         val activeLibrary: Int = 1,
         val excludedFromDefaultLibraryIds: Set<Long> = emptySet(),
         val customLibraryEntries: Map<Int, Set<Long>> = emptyMap(),
@@ -2979,6 +3087,7 @@ class LibraryViewModel(
         val statusFilter: Int? = null,
         val unlockedSecretSession: Boolean = false,
         val secretLibraryIds: Set<Int> = emptySet(),
+        val libraryCategoryIds: Map<Int, Set<Long>> = emptyMap(),
     ) {
         val downloadedFilter: TriState
             get() = if (globalFilterDownloaded) TriState.ENABLED_IS else filterDownloaded
@@ -3014,6 +3123,8 @@ class LibraryViewModel(
         val loggedInTrackerIds: Set<Long> = emptySet(),
         val sortByRank: Boolean = true,
         val entryRanks: Map<Long, Int> = emptyMap(),
+        val explicitAllowedCategoryIds: Set<Long>? = null,
+        val crossLibraryCategoryId: Long? = null,
     ) {
         val favoritesById: Map<Long, LibraryItem> by lazy {
             HashMap<Long, LibraryItem>(favorites.size * 2).also { map ->
@@ -3656,6 +3767,7 @@ internal object FilteredLibraryStore {
                 libraryCategoryIds.value = libraryCategoryIds.value + (libraryId to categoryIds)
                 prefs.edit().putStringSet(key, categoryIds.mapTo(HashSet()) { it.toString() }).apply()
             }
+            bumpMembershipVersion()
         }
     }
 

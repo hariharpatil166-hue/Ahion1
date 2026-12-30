@@ -36,6 +36,7 @@ data class CachedChapterCountEntry(
  * - Weekly (7-day) refresh window so sources are never spammed
  * - Strict 1 manga per second (1000ms) rate-limited background fetcher
  * - Support for both library manga (by mangaId) and online/recommendation manga (by sourceId + url)
+ * - Offline inspection via [entries], [cacheVersion], [lastFullSyncMs], and [getDiskSizeBytes]
  */
 object ChapterCountCache {
 
@@ -49,6 +50,8 @@ object ChapterCountCache {
     /** Strict rate limit: 1 manga per second across all sources. */
     const val FETCH_INTERVAL_MS: Long = 1_000L
 
+    private const val DISK_FLUSH_BATCH_SIZE = 5
+
     @Volatile
     private var loaded = false
 
@@ -58,6 +61,19 @@ object ChapterCountCache {
 
     private val _entries = MutableStateFlow<Map<String, CachedChapterCountEntry>>(emptyMap())
     val entries: StateFlow<Map<String, CachedChapterCountEntry>> = _entries.asStateFlow()
+
+    private val _cacheVersion = MutableStateFlow(0L)
+    val cacheVersion: StateFlow<Long> = _cacheVersion.asStateFlow()
+
+    private val _isFetchingOnline = MutableStateFlow(false)
+    val isFetchingOnline: StateFlow<Boolean> = _isFetchingOnline.asStateFlow()
+
+    private val _fetchProgressText = MutableStateFlow("")
+    val fetchProgressText: StateFlow<String> = _fetchProgressText.asStateFlow()
+
+    private fun bumpVersion() {
+        _cacheVersion.value = _cacheVersion.value + 1L
+    }
 
     fun libraryKey(mangaId: Long): String = "lib:$mangaId"
     fun onlineKey(sourceId: Long, url: String): String = "src:$sourceId:$url"
@@ -70,8 +86,12 @@ object ChapterCountCache {
         if (loaded) return
         synchronized(this) {
             if (loaded) return
-            _entries.value = readFromDisk(context)
+            val diskEntries = readFromDisk(context)
+            _entries.value = diskEntries
             loaded = true
+            if (diskEntries.isNotEmpty()) {
+                bumpVersion()
+            }
         }
     }
 
@@ -83,9 +103,50 @@ object ChapterCountCache {
         return _entries.value[onlineKey(sourceId, url)]?.chapterCount
     }
 
+    /**
+     * Resolves the best cached chapter count for a library entry by comparing both
+     * the library key (`lib:<id>`) and the online source key (`src:<sourceId>:<url>`).
+     * Prefers a non-zero cached online count over a 0-chapter library entry, otherwise picks
+     * whichever entry was updated most recently, falling back to [fallbackCount] if uncached.
+     */
+    fun getEffectiveChapterCount(
+        mangaId: Long,
+        sourceId: Long?,
+        url: String?,
+        fallbackCount: Int = 0,
+    ): Int {
+        val map = _entries.value
+        val libEntry = map[libraryKey(mangaId)]
+        val srcEntry = if (sourceId != null && !url.isNullOrBlank()) {
+            map[onlineKey(sourceId, url)]
+        } else {
+            null
+        }
+        val chosen = when {
+            libEntry == null -> srcEntry
+            srcEntry == null -> libEntry
+            libEntry.chapterCount == 0 && srcEntry.chapterCount > 0 -> srcEntry
+            srcEntry.updatedAt > libEntry.updatedAt -> srcEntry
+            else -> libEntry
+        }
+        return chosen?.chapterCount ?: fallbackCount
+    }
+
+    fun lastFullSyncMs(context: Context): Long {
+        return context.applicationContext
+            .getSharedPreferences(META_PREFS, Context.MODE_PRIVATE)
+            .getLong(KEY_LAST_FULL_SYNC, 0L)
+    }
+
+    fun getDiskSizeBytes(context: Context): Long {
+        return runCatching {
+            val file = cacheFile(context)
+            if (file.exists()) file.length() else 0L
+        }.getOrDefault(0L)
+    }
+
     fun isWeeklyRefreshDue(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean {
-        val prefs = context.applicationContext.getSharedPreferences(META_PREFS, Context.MODE_PRIVATE)
-        val lastSync = prefs.getLong(KEY_LAST_FULL_SYNC, 0L)
+        val lastSync = lastFullSyncMs(context)
         return lastSync <= 0L || (nowMs - lastSync) >= WEEKLY_TTL_MS
     }
 
@@ -104,6 +165,9 @@ object ChapterCountCache {
         force: Boolean = false,
     ) = withContext(Dispatchers.IO) {
         ensureLoaded(context)
+        if (libraryManga.isEmpty() && !force) {
+            return@withContext
+        }
         val now = System.currentTimeMillis()
         if (!force && !isWeeklyRefreshDue(context, now) && _entries.value.size >= libraryManga.size) {
             return@withContext
@@ -132,7 +196,13 @@ object ChapterCountCache {
                     updatedAt = now,
                 )
                 updated[libKey] = entry
-                updated[srcKey] = entry.copy(key = srcKey)
+
+                // Keep a fresh non-zero online count intact if DB chapters haven't been fetched yet
+                val srcExisting = updated[srcKey]
+                val srcStale = srcExisting == null || (now - srcExisting.updatedAt) >= WEEKLY_TTL_MS
+                if (count > 0 || srcExisting == null || srcStale || srcExisting.chapterCount == 0) {
+                    updated[srcKey] = entry.copy(key = srcKey)
+                }
                 changed = true
             }
         }
@@ -145,7 +215,39 @@ object ChapterCountCache {
                 .edit()
                 .putLong(KEY_LAST_FULL_SYNC, now)
                 .apply()
+            bumpVersion()
         }
+    }
+
+    /**
+     * Removes a single cached entry from memory and disk (offline action).
+     */
+    suspend fun deleteEntry(context: Context, key: String) = withContext(Dispatchers.IO) {
+        ensureLoaded(context)
+        val current = _entries.value
+        if (key !in current) return@withContext
+        val updated = current - key
+        _entries.value = updated
+        writeToDisk(context, updated)
+        bumpVersion()
+    }
+
+    /**
+     * Clears the entire chapter count cache from memory and disk (offline action).
+     */
+    suspend fun clearCache(context: Context) = withContext(Dispatchers.IO) {
+        ensureLoaded(context)
+        _entries.value = emptyMap()
+        runCatching {
+            val file = cacheFile(context)
+            if (file.exists()) file.delete()
+        }
+        context.applicationContext
+            .getSharedPreferences(META_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_LAST_FULL_SYNC)
+            .apply()
+        bumpVersion()
     }
 
     /**
@@ -170,34 +272,48 @@ object ChapterCountCache {
         scope.launch {
             fetchMutex.withLock {
                 val sourceManager = appContext.appGraph.sourceManager
-                var dirty = false
-                for ((sourceId, sManga) in toFetch) {
-                    val key = onlineKey(sourceId, sManga.url)
-                    try {
-                        if (!isEntryStale(key)) continue
-                        val source = sourceManager.get(sourceId) ?: continue
-                        val chapters = runCatching { source.getChapterList(sManga) }.getOrNull()
-                        if (chapters != null) {
-                            val updated = _entries.value.toMutableMap()
-                            updated[key] = CachedChapterCountEntry(
-                                key = key,
-                                sourceId = sourceId,
-                                url = sManga.url,
-                                title = sManga.title,
-                                chapterCount = chapters.size,
-                                updatedAt = System.currentTimeMillis(),
-                            )
-                            _entries.value = updated
-                            dirty = true
+                var pendingFlushCount = 0
+                val total = toFetch.size
+                _isFetchingOnline.value = true
+                try {
+                    for ((index, pair) in toFetch.withIndex()) {
+                        val (sourceId, sManga) = pair
+                        val key = onlineKey(sourceId, sManga.url)
+                        _fetchProgressText.value = "Fetching ${index + 1}/$total (1/s)"
+                        try {
+                            if (!isEntryStale(key)) continue
+                            val source = sourceManager.get(sourceId) ?: continue
+                            val chapters = runCatching { source.getChapterList(sManga) }.getOrNull()
+                            if (chapters != null) {
+                                val updated = _entries.value.toMutableMap()
+                                updated[key] = CachedChapterCountEntry(
+                                    key = key,
+                                    sourceId = sourceId,
+                                    url = sManga.url,
+                                    title = sManga.title,
+                                    chapterCount = chapters.size,
+                                    updatedAt = System.currentTimeMillis(),
+                                )
+                                _entries.value = updated
+                                bumpVersion()
+                                pendingFlushCount++
+                                if (pendingFlushCount >= DISK_FLUSH_BATCH_SIZE) {
+                                    writeToDisk(appContext, updated)
+                                    pendingFlushCount = 0
+                                }
+                            }
+                        } finally {
+                            inFlightKeys.remove(key)
                         }
-                    } finally {
-                        inFlightKeys.remove(key)
+                        // Strictly 1 manga per second to prevent source rate-limiting / IP blocks
+                        delay(FETCH_INTERVAL_MS)
                     }
-                    // Strictly 1 manga per second to prevent source rate-limiting / IP blocks
-                    delay(FETCH_INTERVAL_MS)
-                }
-                if (dirty) {
-                    writeToDisk(appContext, _entries.value)
+                    if (pendingFlushCount > 0) {
+                        writeToDisk(appContext, _entries.value)
+                    }
+                } finally {
+                    _isFetchingOnline.value = false
+                    _fetchProgressText.value = ""
                 }
             }
         }
