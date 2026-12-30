@@ -3,7 +3,25 @@ package eu.kanade.tachiyomi.ui.updates
 import androidx.compose.animation.graphics.res.animatedVectorResource
 import androidx.compose.animation.graphics.res.rememberAnimatedVectorPainter
 import androidx.compose.animation.graphics.vector.AnimatedImageVector
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -28,6 +46,7 @@ import eu.kanade.presentation.util.Tab
 import eu.kanade.presentation.util.chapterTitleOrNumber
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.ui.download.DownloadQueueScreen
+import eu.kanade.tachiyomi.ui.history.HistoryTab
 import eu.kanade.tachiyomi.ui.home.HomeScreen
 import eu.kanade.tachiyomi.ui.main.MainActivity
 import eu.kanade.tachiyomi.ui.manga.MangaScreen
@@ -62,6 +81,7 @@ data object UpdatesTab : Tab {
     override fun Content() {
         val context = LocalContext.current
         val navigator = LocalNavigator.currentOrThrow
+        val tabNavigator = LocalTabNavigator.current
         val viewModel = metroViewModel<UpdatesViewModel>()
         val settingsViewModel = metroViewModel<UpdatesSettingsViewModel>()
         val basePreferences = remember { context.appGraph.basePreferences }
@@ -74,6 +94,7 @@ data object UpdatesTab : Tab {
             viewModel.syncFilterWithHideManga(hideMangaUi)
         }
 
+        Box(modifier = Modifier.fillMaxSize()) {
         UpdateScreen(
             state = state,
             snackbarHostState = viewModel.snackbarHostState,
@@ -106,6 +127,36 @@ data object UpdatesTab : Tab {
             onClearAllLogsClicked = viewModel::showConfirmClearAllLogs,
             onLoadMore = viewModel::loadMore,
         )
+
+        if (!state.selectionMode) {
+            val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+            val accent = if (isDark) Color(0xFF38BDF8) else MaterialTheme.colorScheme.primary
+            val bgColor = if (isDark) Color(0xEE141823) else MaterialTheme.colorScheme.surfaceContainerHigh
+            val borderColor = if (isDark) accent.copy(alpha = 0.55f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+
+            Surface(
+                shape = CircleShape,
+                color = bgColor,
+                border = BorderStroke(1.dp, borderColor),
+                shadowElevation = 6.dp,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 16.dp, bottom = 96.dp)
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .clickable { tabNavigator.current = HistoryTab },
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Filled.History,
+                        contentDescription = "History",
+                        tint = accent,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+            }
+        }
+        }
 
         val onDismissDialog = { viewModel.setDialog(null) }
         when (val dialog = state.dialog) {
