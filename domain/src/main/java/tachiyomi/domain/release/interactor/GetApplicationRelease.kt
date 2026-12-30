@@ -31,23 +31,21 @@ class GetApplicationRelease(
         versionTag: String,
     ): Boolean {
         // Removes prefixes like "r" or "v"
-        val newVersion = versionTag.replace("[^\\d.]".toRegex(), "")
+        val newVersion = versionTag.replace("[^\d.]".toRegex(), "")
         return if (isPreview) {
-            // Preview builds: based on releases in "tsundoku-otaku/tsundoku-preview" repo
-            // tagged as something like "r1234"
-            newVersion.toInt() > commitCount
+            (newVersion.toIntOrNull() ?: 0) > commitCount
         } else {
-            // Release builds: based on releases in "tsundoku-otaku/tsundoku" repo
-            // tagged as something like "v0.1.2"
-            val oldVersion = versionName.replace("[^\\d.]".toRegex(), "")
+            val oldVersion = versionName.replace("[^\d.]".toRegex(), "")
 
-            val newSemVer = newVersion.split(".").map { it.toInt() }
-            val oldSemVer = oldVersion.split(".").map { it.toInt() }
+            val newSemVer = newVersion.split(".").mapNotNull { it.toIntOrNull() }
+            val oldSemVer = oldVersion.split(".").mapNotNull { it.toIntOrNull() }
 
-            oldSemVer.mapIndexed { index, i ->
-                if (newSemVer[index] > i) {
-                    return true
-                }
+            val maxLen = maxOf(newSemVer.size, oldSemVer.size)
+            for (index in 0 until maxLen) {
+                val newPart = newSemVer.getOrElse(index) { 0 }
+                val oldPart = oldSemVer.getOrElse(index) { 0 }
+                if (newPart > oldPart) return true
+                if (newPart < oldPart) return false
             }
 
             false
