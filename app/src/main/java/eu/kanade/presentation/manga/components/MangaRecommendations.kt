@@ -70,6 +70,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import eu.kanade.tachiyomi.data.cache.ChapterCountCache
 import eu.kanade.tachiyomi.source.isNovelSource
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.model.SManga
@@ -116,6 +117,7 @@ object RecommendationPrefs {
     private const val KEY_SELECTED_SOURCES = "selected_recommendation_sources"
     private const val KEY_EXCLUDED_SOURCES = "excluded_recommendation_sources"
     private const val KEY_SOURCE_FILTER_MODE = "recommendation_source_filter_mode"
+    private const val KEY_MIN_CHAPTERS = "recommendation_min_chapters"
 
     private var loaded = false
 
@@ -142,6 +144,10 @@ object RecommendationPrefs {
     private val _sourceFilterMode = MutableStateFlow(SourceFilterMode.EXCLUDE)
     val sourceFilterMode: StateFlow<SourceFilterMode> = _sourceFilterMode.asStateFlow()
 
+    /** Minimum chapter count filter for recommendations (0 = Off). */
+    private val _minChaptersFilter = MutableStateFlow(0)
+    val minChaptersFilter: StateFlow<Int> = _minChaptersFilter.asStateFlow()
+
     fun ensureLoaded(context: Context) {
         if (loaded) return
         loaded = true
@@ -161,6 +167,7 @@ object RecommendationPrefs {
             SourceFilterMode.EXCLUDE.name -> SourceFilterMode.EXCLUDE
             else -> if (_selectedSourceIds.value.isNotEmpty()) SourceFilterMode.INCLUDE else SourceFilterMode.EXCLUDE
         }
+        _minChaptersFilter.value = prefs.getInt(KEY_MIN_CHAPTERS, 0).coerceAtLeast(0)
     }
 
     fun toggleHomeExpanded(context: Context) {
@@ -234,6 +241,17 @@ object RecommendationPrefs {
             updated.add(sourceId)
         }
         setExcludedSourceIds(context, updated)
+    }
+
+    fun setMinChaptersFilter(context: Context, minChapters: Int) {
+        ensureLoaded(context)
+        val clamped = minChapters.coerceAtLeast(0)
+        _minChaptersFilter.value = clamped
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_MIN_CHAPTERS, clamped)
+            .apply()
     }
 
     fun setSourceFilterMode(context: Context, mode: SourceFilterMode) {
@@ -563,12 +581,12 @@ object MangaRecommendationEngine {
         entryRanks: Map<Long, Int>,
         selectedGenre: String? = null,
         hideNsfw: Boolean = true,
+        minChapters: Int = 0,
         limit: Int = 12,
     ): HomeRecommendationResult {
-        val eligible = if (hideNsfw) {
-            libraryManga.filter { !RecommendationNsfwFilter.isNsfwManga(it.manga) }
-        } else {
-            libraryManga
+        val eligible = libraryManga.filter { item ->
+            (!hideNsfw || !RecommendationNsfwFilter.isNsfwManga(item.manga)) &&
+                (minChapters <= 0 || ChapterCountCache.getLibraryChapterCount(item.manga.id, item.totalChapters.toInt()) >= minChapters)
         }
 
         if (eligible.size < 2) {
@@ -675,20 +693,28 @@ fun HomeRecommendationsSection(
         FilteredLibraryStore.ensureLoaded(context)
     }
 
+    LaunchedEffect(libraryManga) {
+        ChapterCountCache.syncFromLibrary(context, libraryManga)
+    }
     val expanded by RecommendationPrefs.homeExpanded.collectAsState()
     val hideNsfw by RecommendationPrefs.hideNsfwRecommendations.collectAsState()
+    val minChapters by RecommendationPrefs.minChaptersFilter.collectAsState()
     val selectedSourceIds by RecommendationPrefs.selectedSourceIds.collectAsState()
     val excludedSourceIds by RecommendationPrefs.excludedSourceIds.collectAsState()
     val sourceFilterMode by RecommendationPrefs.sourceFilterMode.collectAsState()
+    val minChapters by RecommendationPrefs.minChaptersFilter.collectAsState()
+    val minChapters by RecommendationPrefs.minChaptersFilter.collectAsState()
+    val chapterCache by ChapterCountCache.entries.collectAsState()
     val entryRanks by FilteredLibraryStore.entryRanks.collectAsState()
     var selectedGenre by remember { mutableStateOf<String?>(null) }
 
-    val result = remember(libraryManga, entryRanks, selectedGenre, hideNsfw) {
+    val result = remember(libraryManga, entryRanks, selectedGenre, hideNsfw, minChapters) {
         MangaRecommendationEngine.recommendForHomeScreen(
             libraryManga = libraryManga,
             entryRanks = entryRanks,
             selectedGenre = selectedGenre,
             hideNsfw = hideNsfw,
+            minChapters = minChapters,
         )
     }
 
@@ -827,6 +853,8 @@ fun MangaSimilarRecommendationsSection(
     val selectedSourceIds by RecommendationPrefs.selectedSourceIds.collectAsState()
     val excludedSourceIds by RecommendationPrefs.excludedSourceIds.collectAsState()
     val sourceFilterMode by RecommendationPrefs.sourceFilterMode.collectAsState()
+    val minChapters by RecommendationPrefs.minChaptersFilter.collectAsState()
+    val chapterCache by ChapterCountCache.entries.collectAsState()
     var recommendations by remember(manga.id) { mutableStateOf<List<RecommendedManga>>(emptyList()) }
     var onlineRecommendations by remember(manga.id) { mutableStateOf<List<OnlineSourceRecommendation>>(emptyList()) }
     var loadingOnline by remember(manga.id) { mutableStateOf(true) }
@@ -905,7 +933,24 @@ fun MangaSimilarRecommendationsSection(
                 seenTitles.add(rec.sManga.title.trim().lowercase())
             }.take(24)
         }
+        if (onlineRecommendations.isNotEmpty()) {
+            ChapterCountCache.enqueueOnlineFetch(
+                context = context,
+                items = onlineRecommendations.map { it.sourceId to it.sManga },
+            )
+        }
         loadingOnline = false
+    }
+
+    val visibleOnlineRecommendations = remember(onlineRecommendations, minChapters, chapterCache) {
+        if (minChapters <= 0) {
+            onlineRecommendations
+        } else {
+            onlineRecommendations.filter { rec ->
+                val count = chapterCache[ChapterCountCache.onlineKey(rec.sourceId, rec.sManga.url)]?.chapterCount
+                count == null || count >= minChapters
+            }
+        }
     }
 
     if (recommendations.isEmpty() && onlineRecommendations.isEmpty() && !loadingOnline && primaryGenre == null) return
@@ -1004,7 +1049,7 @@ fun MangaSimilarRecommendationsSection(
                 }
             }
 
-            if (onlineRecommendations.isNotEmpty()) {
+            if (visibleOnlineRecommendations.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(
                     text = "Online from All Sources",
@@ -1019,7 +1064,7 @@ fun MangaSimilarRecommendationsSection(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     items(
-                        items = onlineRecommendations,
+                        items = visibleOnlineRecommendations,
                         key = { "online_all_${it.sourceId}_${it.sManga.url}" },
                     ) { rec ->
                         OnlineRecommendationCoverCard(
@@ -1191,7 +1236,24 @@ fun CinematicNonLibraryRecommendationsTab(
         if (fresh.isNotEmpty()) {
             items = fresh
         }
+        if (items.isNotEmpty()) {
+            ChapterCountCache.enqueueOnlineFetch(
+                context = context,
+                items = items.map { it.sourceId to it.sManga },
+            )
+        }
         isRefreshingInBg = false
+    }
+
+    val visibleItems = remember(items, minChapters, chapterCache) {
+        if (minChapters <= 0) {
+            items
+        } else {
+            items.filter { rec ->
+                val count = chapterCache[ChapterCountCache.onlineKey(rec.sourceId, rec.sManga.url)]?.chapterCount
+                count == null || count >= minChapters
+            }
+        }
     }
 
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
@@ -1334,7 +1396,7 @@ fun CinematicNonLibraryRecommendationsTab(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     items(
-                        items = items,
+                        items = visibleItems,
                         key = { "cinematic_nonlib_${it.sourceId}_${it.sManga.url}" },
                     ) { rec ->
                         OnlineRecommendationCoverCard(
@@ -1432,6 +1494,8 @@ private fun OnlineRecommendationCoverCard(
     accent: Color,
     onClick: () -> Unit,
 ) {
+    val chapterCache by ChapterCountCache.entries.collectAsState()
+    val cachedChapters = chapterCache[ChapterCountCache.onlineKey(rec.sourceId, rec.sManga.url)]?.chapterCount
     Column(
         modifier = Modifier
             .width(98.dp)
@@ -1462,6 +1526,24 @@ private fun OnlineRecommendationCoverCard(
                         ),
                     ),
             )
+            if (cachedChapters != null) {
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = Color(0xCC0D1017),
+                    border = BorderStroke(0.75.dp, accent.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(4.dp),
+                ) {
+                    Text(
+                        text = "$cachedChapters ch",
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = accent,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                    )
+                }
+            }
             Text(
                 text = rec.sourceName,
                 fontSize = 9.sp,
@@ -1656,15 +1738,17 @@ private fun CategoryRecommendationsDialog(
 ) {
     val context = LocalContext.current
     val hideNsfw by RecommendationPrefs.hideNsfwRecommendations.collectAsState()
+    val minChapters by RecommendationPrefs.minChaptersFilter.collectAsState()
     val entryRanks by FilteredLibraryStore.entryRanks.collectAsState()
     var selectedGenre by remember { mutableStateOf<String?>(null) }
 
-    val result = remember(libraryManga, entryRanks, selectedGenre, hideNsfw) {
+    val result = remember(libraryManga, entryRanks, selectedGenre, hideNsfw, minChapters) {
         MangaRecommendationEngine.recommendForHomeScreen(
             libraryManga = libraryManga,
             entryRanks = entryRanks,
             selectedGenre = selectedGenre,
             hideNsfw = hideNsfw,
+            minChapters = minChapters,
             limit = 18,
         )
     }
@@ -1891,6 +1975,27 @@ fun RecommendationSettingsDialog(
                         onCheckedChange = { RecommendationPrefs.setHideNsfwRecommendations(context, it) },
                         colors = SwitchDefaults.colors(checkedTrackColor = accent),
                     )
+                }
+
+                HorizontalDivider()
+
+                Text(
+                    text = if (minChapters > 0) "Min Chapters: $minChapters+" else "Min Chapters: Off",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = accent,
+                )
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    items(listOf(0, 20, 50, 100, 200)) { preset ->
+                        GenreFilterPill(
+                            label = if (preset == 0) "Off" else "$preset+",
+                            selected = minChapters == preset,
+                            accent = accent,
+                            onClick = { RecommendationPrefs.setMinChaptersFilter(context, preset) },
+                        )
+                    }
                 }
 
                 HorizontalDivider()

@@ -65,6 +65,7 @@ import eu.kanade.presentation.manga.components.RecommendationNsfwFilter
 import eu.kanade.presentation.manga.components.RecommendationPrefs
 import eu.kanade.presentation.manga.components.RecommendationSettingsDialog
 import eu.kanade.presentation.util.Tab
+import eu.kanade.tachiyomi.data.cache.ChapterCountCache
 import eu.kanade.tachiyomi.source.isNovelSource
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.ui.manga.MangaScreen
@@ -114,6 +115,8 @@ data object DiscoverTab : Tab {
         val selectedSourceIds by RecommendationPrefs.selectedSourceIds.collectAsState()
         val excludedSourceIds by RecommendationPrefs.excludedSourceIds.collectAsState()
         val sourceFilterMode by RecommendationPrefs.sourceFilterMode.collectAsState()
+        val minChapters by RecommendationPrefs.minChaptersFilter.collectAsState()
+        val chapterCache by ChapterCountCache.entries.collectAsState()
         var showSettingsDialog by remember { mutableStateOf(false) }
         var refreshKey by remember { mutableIntStateOf(0) }
         var isRefreshingInBg by remember { mutableStateOf(false) }
@@ -201,7 +204,25 @@ data object DiscoverTab : Tab {
                         )
                     }
             }
+            val toCache = sections.flatMap { grp -> grp.mangas.map { grp.sourceId to it } }
+            if (toCache.isNotEmpty()) {
+                ChapterCountCache.enqueueOnlineFetch(context, toCache)
+            }
             isRefreshingInBg = false
+        }
+
+        val visibleSections = remember(sections, minChapters, chapterCache) {
+            if (minChapters <= 0) {
+                sections
+            } else {
+                sections.mapNotNull { grp ->
+                    val filtered = grp.mangas.filter { sManga ->
+                        val count = chapterCache[ChapterCountCache.onlineKey(grp.sourceId, sManga.url)]?.chapterCount
+                        count == null || count >= minChapters
+                    }
+                    if (filtered.isEmpty()) null else grp.copy(mangas = filtered)
+                }
+            }
         }
 
         val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
@@ -310,7 +331,7 @@ data object DiscoverTab : Tab {
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         items(
-                            items = sections,
+                            items = visibleSections,
                             key = { "discover_src_${it.sourceId}" },
                         ) { section ->
                             Surface(
