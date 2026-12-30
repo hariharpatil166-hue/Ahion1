@@ -31,11 +31,11 @@ class GetApplicationRelease(
         versionTag: String,
     ): Boolean {
         // Removes prefixes like "r" or "v"
-        val newVersion = versionTag.replace("[^\d.]".toRegex(), "")
+        val newVersion = versionTag.replace("[^\\d.]".toRegex(), "")
         return if (isPreview) {
             (newVersion.toIntOrNull() ?: 0) > commitCount
         } else {
-            val oldVersion = versionName.replace("[^\d.]".toRegex(), "")
+            val oldVersion = versionName.replace("[^\\d.]".toRegex(), "")
 
             val newSemVer = newVersion.split(".").mapNotNull { it.toIntOrNull() }
             val oldSemVer = oldVersion.split(".").mapNotNull { it.toIntOrNull() }
