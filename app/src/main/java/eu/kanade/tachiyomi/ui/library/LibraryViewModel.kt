@@ -3,9 +3,22 @@
 package eu.kanade.tachiyomi.ui.library
 
 import android.content.Context
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastAny
 import androidx.compose.ui.util.fastFilter
 import androidx.compose.ui.util.fastMap
@@ -2204,11 +2217,93 @@ class LibraryViewModel(
         clearSelection()
     }
 
-    fun assignRankToSelection(rank: Int?) {
-        val selectedIds = state.value.selection
-        if (selectedIds.isEmpty()) return
-        FilteredLibraryStore.setEntryRanks(appContext, selectedIds, rank)
+    fun assignRankToSelection(rank: Int?): RankApplyResult? {
+        val selectedIds = state.value.selection.toSet()
+        if (selectedIds.isEmpty()) return null
+
+        if (rank == null) {
+            FilteredLibraryStore.setEntryRanks(appContext, selectedIds, null)
+            clearSelection()
+            return RankApplyResult.Applied(FilteredLibraryStore.entryRanks.value)
+        }
+
+        val result = FilteredLibraryStore.applyRankWithConflictCheck(
+            context = appContext,
+            mangaIds = selectedIds,
+            targetRank = rank,
+        )
+        when (result) {
+            is RankApplyResult.Applied -> {
+                clearSelection()
+                closeDialog()
+            }
+            is RankApplyResult.Conflict -> {
+                val snapshot = state.value
+                val knownTitles = snapshot.hubLibraryManga.associate { it.id to it.manga.title }
+                val unlockedSecret = snapshot.unlockedSecretSession
+                val initialTitles = result.conflictingMangaIds.map { id ->
+                    when {
+                        !unlockedSecret && FilteredLibraryStore.isEntryInAnySecretLibrary(id) ->
+                            "Hidden entry (secret library)"
+                        else -> knownTitles[id] ?: "Entry #$id"
+                    }
+                }
+                state.update {
+                    it.copy(
+                        dialog = Dialog.RankConflict(
+                            mangaIds = selectedIds,
+                            targetRank = result.targetRank,
+                            conflictingMangaIds = result.conflictingMangaIds,
+                            conflictingTitles = initialTitles,
+                        ),
+                    )
+                }
+
+                val missingIds = result.conflictingMangaIds.filter { id ->
+                    id !in knownTitles && (unlockedSecret || !FilteredLibraryStore.isEntryInAnySecretLibrary(id))
+                }
+                if (missingIds.isNotEmpty()) {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        val resolved = try {
+                            mangaRepository.getMangasByIds(missingIds).associate { it.id to it.title }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            logcat(LogPriority.WARN, e) { "Rank conflict title lookup failed" }
+                            emptyMap()
+                        }
+                        if (resolved.isEmpty()) return@launch
+                        val mergedTitles = result.conflictingMangaIds.mapIndexed { idx, id ->
+                            resolved[id] ?: initialTitles[idx]
+                        }
+                        state.update { current ->
+                            val open = current.dialog as? Dialog.RankConflict ?: return@update current
+                            if (open.mangaIds != selectedIds || open.targetRank != result.targetRank) {
+                                return@update current
+                            }
+                            current.copy(dialog = open.copy(conflictingTitles = mergedTitles))
+                        }
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    fun resolveRankConflict(
+        mangaIds: Set<Long>,
+        targetRank: Int,
+        choice: RankConflictChoice,
+    ): Int {
+        val result = FilteredLibraryStore.applyRankWithConflictCheck(
+            context = appContext,
+            mangaIds = mangaIds,
+            targetRank = targetRank,
+            choice = choice,
+        )
         clearSelection()
+        closeDialog()
+        return (result as? RankApplyResult.Applied)?.shiftedCount ?: 0
     }
 
     fun toggleSortByRank() {
@@ -3040,6 +3135,12 @@ class LibraryViewModel(
         data class DeleteManga(val manga: List<Manga>) : Dialog
         data class MarkReadConfirmation(val read: Boolean) : Dialog
         data class CategoryAction(val category: Category) : Dialog
+        data class RankConflict(
+            val mangaIds: Set<Long>,
+            val targetRank: Int,
+            val conflictingMangaIds: List<Long>,
+            val conflictingTitles: List<String>,
+        ) : Dialog
     }
 
     @Immutable
@@ -3689,14 +3790,40 @@ internal object FilteredLibraryStore {
                 val safeRank = rank.coerceAtLeast(0)
                 ids.forEach { updated[it] = safeRank }
             }
-            entryRanks.value = updated
-            val serialized = updated.entries.mapTo(HashSet()) { "${it.key}:${it.value}" }
-            context.applicationContext
-                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit()
-                .putStringSet(KEY_ENTRY_RANKS, serialized)
-                .apply()
+            persistEntryRanksLocked(context, updated)
         }
+    }
+
+    fun applyRankWithConflictCheck(
+        context: Context,
+        mangaIds: Set<Long>,
+        targetRank: Int,
+        choice: RankConflictChoice? = null,
+    ): RankApplyResult {
+        if (mangaIds.isEmpty()) return RankApplyResult.Applied(entryRanks.value)
+        synchronized(this) {
+            ensureLoaded(context)
+            val result = resolveRankUpdate(
+                current = entryRanks.value,
+                targetIds = mangaIds,
+                targetRank = targetRank,
+                choice = choice,
+            )
+            if (result is RankApplyResult.Applied) {
+                persistEntryRanksLocked(context, result.ranks)
+            }
+            return result
+        }
+    }
+
+    private fun persistEntryRanksLocked(context: Context, updated: Map<Long, Int>) {
+        entryRanks.value = updated
+        val serialized = updated.entries.mapTo(HashSet()) { "${it.key}:${it.value}" }
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putStringSet(KEY_ENTRY_RANKS, serialized)
+            .apply()
     }
 
     fun setEntryStatusOverrides(context: Context, ids: Set<Long>, status: Int?) {
@@ -3983,4 +4110,132 @@ internal object FilteredLibraryStore {
             bumpMembershipVersion()
         }
     }
+}
+enum class RankConflictChoice {
+    /** Share targetRank with existing entries (tie allowed; nobody else moves). */
+    JOIN_RANK,
+
+    /** Take targetRank exclusively; push existing entries at targetRank and below down by +1. */
+    TAKE_AND_SHIFT,
+}
+
+sealed interface RankApplyResult {
+    data class Applied(
+        val ranks: Map<Long, Int>,
+        val shiftedCount: Int = 0,
+    ) : RankApplyResult
+
+    data class Conflict(
+        val targetRank: Int,
+        val conflictingMangaIds: List<Long>,
+    ) : RankApplyResult
+}
+
+/**
+ * Resolves leaderboard rank assignment (#0/#1 = best, higher number = lower rank).
+ * Coerces negative values to 0 to match FilteredLibraryStore.setEntryRanks.
+ */
+fun resolveRankUpdate(
+    current: Map<Long, Int>,
+    targetIds: Set<Long>,
+    targetRank: Int,
+    choice: RankConflictChoice? = null,
+): RankApplyResult {
+    if (targetIds.isEmpty()) return RankApplyResult.Applied(current)
+    val safeRank = targetRank.coerceAtLeast(0)
+
+    // Exclude selected manga so re-saving their own rank never triggers a false conflict
+    val conflicts = current
+        .filter { (id, r) -> id !in targetIds && r == safeRank }
+        .keys
+        .toList()
+
+    if (conflicts.isEmpty() || choice == RankConflictChoice.JOIN_RANK) {
+        val updated = current.toMutableMap()
+        targetIds.forEach { updated[it] = safeRank }
+        return RankApplyResult.Applied(ranks = updated, shiftedCount = 0)
+    }
+
+    if (choice == null) {
+        return RankApplyResult.Conflict(
+            targetRank = safeRank,
+            conflictingMangaIds = conflicts,
+        )
+    }
+
+    // TAKE_AND_SHIFT:
+    // If moving a single entry UP from an exclusive old rank (e.g., #13 -> #10), shift only
+    // #10..#12 so entries below #13 stay untouched and don't create a gap.
+    // Otherwise (unranked, tied, moving down, or multi-select), shift all r >= safeRank by +1.
+    val singleId = targetIds.singleOrNull()
+    val oldRank = singleId?.let { current[it] }
+    val hasPeersAtOldRank = oldRank != null &&
+        current.any { (id, r) -> id != singleId && r == oldRank }
+    val upperBound = if (oldRank != null && safeRank < oldRank && !hasPeersAtOldRank) {
+        oldRank
+    } else {
+        null
+    }
+
+    var shiftedCount = 0
+    val updated = current.toMutableMap()
+    for ((id, r) in current) {
+        if (id in targetIds) continue
+        if (r >= safeRank && (upperBound == null || r < upperBound)) {
+            updated[id] = r + 1
+            shiftedCount++
+        }
+    }
+    targetIds.forEach { updated[it] = safeRank }
+
+    return RankApplyResult.Applied(ranks = updated, shiftedCount = shiftedCount)
+}
+
+@Composable
+fun RankConflictDialog(
+    targetLabel: String,
+    targetRank: Int,
+    conflictingTitles: List<String>,
+    onDismissRequest: () -> Unit,
+    onJoinRank: () -> Unit,
+    onTakeAndShift: () -> Unit,
+) {
+    val existingPreview = remember(conflictingTitles) {
+        if (conflictingTitles.size <= 3) {
+            conflictingTitles.joinToString(", ")
+        } else {
+            conflictingTitles.take(3).joinToString(", ") + " +${conflictingTitles.size - 3} more"
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismissRequest,
+        title = { Text("Rank #$targetRank is already taken") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "$existingPreview already holds rank #$targetRank. Choose how to place $targetLabel:",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Button(
+                    onClick = onTakeAndShift,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Upgrade to #$targetRank (push others down)")
+                }
+                OutlinedButton(
+                    onClick = onJoinRank,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Join rank #$targetRank (tie)")
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismissRequest) {
+                Text("Cancel")
+            }
+        },
+    )
 }

@@ -244,14 +244,16 @@ data object NovelsTab : Tab {
                         onOpenDrawer = { scope.launch { drawerState.open() } },
                         onSetLibraries = viewModel::openChangeLibraryDialog,
                         onAssignRank = { rank ->
-                            viewModel.assignRankToSelection(rank)
-                            scope.launch {
-                                val msg = if (rank != null) {
-                                    "Assigned rank #$rank"
-                                } else {
-                                    "Cleared rank"
+                            val result = viewModel.assignRankToSelection(rank)
+                            if (result is RankApplyResult.Applied) {
+                                scope.launch {
+                                    val msg = if (rank != null) {
+                                        "Assigned rank #${rank.coerceAtLeast(0)}"
+                                    } else {
+                                        "Cleared rank"
+                                    }
+                                    snackbarHostState.showSnackbar(msg)
                                 }
-                                snackbarHostState.showSnackbar(msg)
                             }
                         },
                         onSetStatus = { status ->
@@ -606,6 +608,47 @@ data object NovelsTab : Tab {
             is LibraryViewModel.Dialog.DuplicateDetection -> {
                 // Navigation handled by toolbar click, dismiss dialog
                 onDismissRequest()
+            }
+            is LibraryViewModel.Dialog.RankConflict -> {
+                val targetLabel = remember(dialog.mangaIds, state.hubLibraryManga, state.pagedSelection) {
+                    val singleId = dialog.mangaIds.singleOrNull()
+                    if (singleId != null) {
+                        val title = state.hubLibraryManga.firstOrNull { it.id == singleId }?.manga?.title
+                            ?: state.pagedSelection[singleId]?.title
+                        if (title != null) "\"$title\"" else "this entry"
+                    } else {
+                        "${dialog.mangaIds.size} selected entries"
+                    }
+                }
+
+                RankConflictDialog(
+                    targetLabel = targetLabel,
+                    targetRank = dialog.targetRank,
+                    conflictingTitles = dialog.conflictingTitles,
+                    onDismissRequest = onDismissRequest,
+                    onJoinRank = {
+                        viewModel.resolveRankConflict(
+                            mangaIds = dialog.mangaIds,
+                            targetRank = dialog.targetRank,
+                            choice = RankConflictChoice.JOIN_RANK,
+                        )
+                        scope.launch {
+                            snackbarHostState.showSnackbar("Joined rank #${dialog.targetRank}")
+                        }
+                    },
+                    onTakeAndShift = {
+                        val shifted = viewModel.resolveRankConflict(
+                            mangaIds = dialog.mangaIds,
+                            targetRank = dialog.targetRank,
+                            choice = RankConflictChoice.TAKE_AND_SHIFT,
+                        )
+                        scope.launch {
+                            snackbarHostState.showSnackbar(
+                                "Upgraded to rank #${dialog.targetRank} (shifted $shifted down)",
+                            )
+                        }
+                    },
+                )
             }
             null -> {}
         }
